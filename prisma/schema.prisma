@@ -1,0 +1,540 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  HR
+  MANAGER
+  EMPLOYEE
+}
+
+enum OrgStatus {
+  ACTIVE
+  TRIAL
+  SUSPENDED
+}
+
+model Organization {
+  id               String             @id @default(cuid())
+  name             String
+  industry         String?
+  companySize      String?
+  country          String?
+  logoUrl          String?            @db.Text
+  status           OrgStatus          @default(ACTIVE)
+  plan             String             @default("Enterprise")
+  setupComplete    Boolean            @default(false)
+  settings         Json?
+  fieldConfig      Json?
+  customFields     Json?
+  users            User[]
+  departments      Department[]
+  locations        Location[]
+  shifts           Shift[]
+  overtimePolicies OvertimePolicy[]
+  roles            RoleDefinition[]
+  policies         Policy[]
+  workflows        ApprovalWorkflow[]
+  backups          BackupRecord[]
+  auditLogs        AuditLog[]
+  onboardingItems  OnboardingItem[]
+  announcements    Announcement[]
+  integrations     Integration[]
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@index([status])
+@@map("organization")
+}
+
+model User {
+  id                String             @id @default(cuid())
+  email             String             @unique
+  passwordHash      String
+  name              String
+  role              UserRole           @default(EMPLOYEE)
+  isActive          Boolean            @default(true)
+  status            String             @default("Active")
+  avatar            String?            @db.Text
+  organizationId    String?
+  organization      Organization?      @relation(fields: [organizationId], references: [id])
+  locationId        String?
+  location          Location?          @relation(fields: [locationId], references: [id])
+  customFields      Json?
+  lastLoginAt       DateTime?
+  employeeProfile   EmployeeProfile?
+  attendanceLogs    AttendanceLog[]
+  leaves            LeaveRequest[]
+  documents         EmployeeDocument[]
+  goals             PerformanceGoal[]
+  skills            EmployeeSkill[]
+  tickets           HelpDeskTicket[]
+  ticketMessages    TicketMessage[]
+  resignations          Resignation[]
+  incrementRequests     IncrementRequest[]
+  notifications         Notification[]
+  policyAcknowledgements PolicyAcknowledgement[]
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  @@index([organizationId, role])
+  @@map("user")
+}
+
+model EmployeeProfile {
+  id               String            @id @default(cuid())
+  userId           String            @unique
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeId       String            @unique
+  fullName         String
+  phone            String?
+  designation      String?
+  joiningDate      DateTime?
+  employmentType   String            @default("Full-time")
+  baseSalary       Float             @default(0)
+  departmentId     String?
+  department       Department?       @relation(fields: [departmentId], references: [id])
+  locationId       String?
+  location         Location?         @relation(fields: [locationId], references: [id])
+  managerId        String?
+  shiftId          String?
+  shift            Shift?            @relation(fields: [shiftId], references: [id])
+  overtimePolicyId String?
+  overtimePolicy   OvertimePolicy?   @relation(fields: [overtimePolicyId], references: [id])
+  assignedTasks    Task[]
+  reviews          PerformanceReview[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  @@map("employeeprofile")
+}
+
+model Department {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  code           String
+  head           String?
+  description    String?           @db.Text
+  color          String            @default("#4f46e5")
+  status         String            @default("Active")
+  employees      EmployeeProfile[]
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+@@map("department")
+}
+
+model Location {
+  id                   String            @id @default(cuid())
+  organizationId       String
+  organization         Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name                 String
+  code                 String
+  head                 String?
+  address              String?
+  city                 String?
+  state                String?
+  country              String?
+  latitude             Float?
+  longitude            Float?
+  geofenceRadiusMeters Int               @default(250)
+  color                String            @default("#4f46e5")
+  status               String            @default("Active")
+  description          String?           @db.Text
+  users                User[]
+  employees            EmployeeProfile[]
+  attendanceLogs       AttendanceLog[]
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  @@map("location")
+}
+
+model Shift {
+  id               String            @id @default(cuid())
+  organizationId   String
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name             String
+  startTime        String
+  endTime          String
+  breakDurationMin Int               @default(60)
+  workingHoursMin  Int               @default(480)
+  graceInMin       Int               @default(15)
+  graceOutMin      Int               @default(15)
+  isDefault        Boolean           @default(false)
+  employees        EmployeeProfile[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  @@map("shift")
+}
+
+model OvertimePolicy {
+  id                 String            @id @default(cuid())
+  organizationId     String
+  organization       Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name               String
+  minOvertimeMin     Int               @default(30)
+  maxOvertimeMin     Int               @default(240)
+  weekdayMultiplier  Float             @default(1.5)
+  weekendMultiplier  Float             @default(2.0)
+  holidayMultiplier  Float             @default(2.5)
+  isDefault          Boolean           @default(false)
+  employees          EmployeeProfile[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+ @@map("overtimepolicy")
+}
+
+model AttendanceLog {
+  id                     String    @id @default(cuid())
+  userId                 String
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  locationId             String?
+  location               Location? @relation(fields: [locationId], references: [id])
+  date                   String
+  clockIn                DateTime
+  clockOut               DateTime?
+  status                 String    @default("Present")
+  mode                   String    @default("App Geo Check-in")
+  latitude               Float?
+  longitude              Float?
+  geofenceStatus         String?
+  geofenceDistanceMeters Int?
+  photoProof             String?   @db.LongText
+  notes                  String?   @db.Text
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@index([userId, date])
+  @@index([locationId, date])
+@@map("attendancelog")
+}
+
+model LeaveRequest {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  leaveType    String
+  startDate    DateTime
+  endDate      DateTime
+  totalDays    Float
+  reason       String?  @db.Text
+  status       String   @default("PENDING")
+  reviewerNote String?  @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([userId, status])
+  @@map("leaverequest")
+}
+
+model Task {
+  id          String           @id @default(cuid())
+  title       String
+  description String?          @db.Text
+  priority    String           @default("Medium")
+  status      String           @default("Pending")
+  dueDate     DateTime?
+  assigneeId  String?
+  assignee    EmployeeProfile? @relation(fields: [assigneeId], references: [id])
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  @@map("task")
+}
+
+model EmployeeDocument {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  category   String   @default("Other")
+  size       String?
+  fileUrl    String   @db.Text
+  uploadedBy String   @default("Employee")
+  createdAt  DateTime @default(now())
+ @@map("employeedocument")
+}
+
+model PerformanceGoal {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  category  String    @default("Operations")
+  priority  String    @default("Medium")
+  progress  Int       @default(0)
+  status    String    @default("On Track")
+  dueDate   DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+ @@map("performancegoal")
+}
+
+model EmployeeSkill {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  level     Int      @default(50)
+  category  String   @default("General")
+  createdAt DateTime @default(now())
+@@map("employeeskill")
+}
+
+model PerformanceReview {
+  id         String          @id @default(cuid())
+  employeeId String
+  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewer   String
+  period     String
+  rating     String          @default("0")
+  text       String          @db.Text
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  @@map("performancereview")
+}
+
+model HelpDeskTicket {
+  id        String          @id @default(cuid())
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject   String
+  category  String          @default("General")
+  priority  String          @default("Medium")
+  status    String          @default("Open")
+  messages  TicketMessage[]
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  @@map("helpdeskticket")
+}
+
+model TicketMessage {
+  id         String         @id @default(cuid())
+  ticketId   String
+  ticket     HelpDeskTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderId   String?
+  sender     User?          @relation(fields: [senderId], references: [id])
+  senderName String
+  senderRole String?
+  text       String         @db.Text
+  attachment String?        @db.Text
+  createdAt  DateTime       @default(now())
+ @@map("ticketmessage")
+}
+
+model Policy {
+  id               String                  @id @default(cuid())
+  organizationId   String
+  organization     Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title            String
+  category         String
+  version          String                  @default("1.0")
+  effectiveDate    DateTime?
+  status           String                  @default("Active")
+  mandatory        Boolean                 @default(true)
+  summary          String?                 @db.Text
+  acknowledgements PolicyAcknowledgement[]
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  @@index([organizationId, status])
+ @@map("policy")
+}
+
+model RoleDefinition {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  description    String?      @db.Text
+  permissions    Json?
+  isSystem       Boolean      @default(false)
+  archived       Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+@@map("roledefinition")
+}
+
+model Resignation {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason          String    @db.Text
+  lastWorkingDate DateTime?
+  status          String    @default("Submitted")
+  clearanceStatus Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+ @@map("resignation")
+}
+
+model IncrementRequest {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentSalary   Float?
+  requestedAmount Float
+  reason          String?  @db.Text
+  status          String   @default("Pending")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+@@map("incrementrequest")
+}
+
+model ApprovalWorkflow {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  module         String
+  isActive       Boolean      @default(true)
+  status         String       @default("ACTIVE")
+  version        Int          @default(1)
+  steps          Json?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+ @@map("approvalworkflow")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String   @db.Text
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+@@map("notification")
+}
+
+model AuditLog {
+  id             String        @id @default(cuid())
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  action         String
+  module         String
+  level          String        @default("INFO")
+  actor          String
+  details        String?       @db.Text
+  createdAt      DateTime      @default(now())
+ @@map("auditlog")
+}
+
+model BackupRecord {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  type            String       @default("DATA_AND_DOCUMENTS")
+  status          String       @default("COMPLETED")
+  fileSize        Int          @default(0)
+  recordCounts    Json?
+  includedModules Json?
+  checksumSha256  String?
+  storageProvider String       @default("LOCAL")
+  createdAt       DateTime     @default(now())
+@@map("backuprecord")
+}
+
+model OnboardingItem {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  email          String
+  role           String?
+  department     String?
+  location       String?
+  joiningDate    DateTime?
+  status         String       @default("In Progress")
+  progress       Int          @default(0)
+  checklist      Json?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, status])
+  @@map("onboardingitem")
+}
+
+model Announcement {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title          String
+  content        String       @db.Text
+  author         String?
+  category       String       @default("General")
+  priority       String       @default("Normal")
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+ @@map("announcement")
+}
+
+model PolicyAcknowledgement {
+  id             String   @id @default(cuid())
+  policyId       String
+  policy         Policy   @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  acknowledgedAt DateTime @default(now())
+
+  @@unique([policyId, userId])
+ @@map("policyacknowledgement")
+}
+
+model Integration {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  provider       String
+  status         String       @default("Disconnected")
+  config         Json?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId])
+ @@map("integration")
+}
+
+model DemoRequest {
+  id          String   @id @default(cuid())
+  name        String
+  email       String
+  company     String?
+  phone       String?
+  teamSize    String?
+  notes       String?  @db.Text
+  status      String   @default("Scheduled")
+  createdAt   DateTime @default(now())
+ @@map("demorequest")
+}
+
+model ContactInquiry {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  subject   String?
+  message   String   @db.Text
+  status    String   @default("Received")
+  createdAt DateTime @default(now())
+ @@map("contactinquiry")
+}
+
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+ @@map("passwordresettoken")
+}
