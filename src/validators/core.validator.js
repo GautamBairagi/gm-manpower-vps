@@ -19,7 +19,7 @@ export const locationSchema = z.object({
   country: z.string().optional().nullable(),
   latitude: z.number().optional().nullable(),
   longitude: z.number().optional().nullable(),
-  geofenceRadiusMeters: z.number().int().positive().optional(),
+  geofenceRadiusMeters: z.number().int().min(50).max(100000).optional(),
   color: z.string().optional(),
   status: z.string().optional(),
   description: z.string().optional().nullable(),

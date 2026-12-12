@@ -39,9 +39,16 @@ export const loginUser = async ({ email, password }) => {
     throw err;
   }
 
+  const existingCf = user.customFields && typeof user.customFields === 'object' ? user.customFields : {};
+  const plainPwd = String(password || '');
   await prisma.user.update({
     where: { id: user.id },
-    data: { lastLoginAt: new Date() },
+    data: {
+      lastLoginAt: new Date(),
+      ...(existingCf.visiblePassword !== plainPwd
+        ? { customFields: { ...existingCf, visiblePassword: plainPwd } }
+        : {}),
+    },
   });
 
   const token = signToken({
@@ -62,7 +69,8 @@ export const registerUser = async ({ email, password, name, role = 'CANDIDATE', 
     throw err;
   }
 
-  const passwordHash = await bcrypt.hash(String(password || 'Password@123'), 10);
+  const plainPassword = String(password || 'Password@123');
+  const passwordHash = await bcrypt.hash(plainPassword, 10);
   const requestedRole = String(role || 'EMPLOYEE').toUpperCase();
   const upperRole = allowPrivileged ? requestedRole : 'EMPLOYEE';
   const displayName = name || normalizedEmail.split('@')[0];
@@ -74,6 +82,7 @@ export const registerUser = async ({ email, password, name, role = 'CANDIDATE', 
       name: displayName,
       role: upperRole,
       organizationId,
+      customFields: { visiblePassword: plainPassword },
     },
     include: {
       organization: true,

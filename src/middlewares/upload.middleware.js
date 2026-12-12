@@ -22,6 +22,7 @@ const ALLOWED_MIME_TYPES = new Set([
 
 const ALLOWED_EXTENSIONS = new Set([
   '.jpg', '.jpeg', '.png', '.webp', '.pdf', '.csv', '.doc', '.docx', '.xls', '.xlsx',
+  '.txt', '.ppt', '.pptx', '.zip', '.svg',
 ]);
 
 const storage = multer.diskStorage({
@@ -35,8 +36,8 @@ const storage = multer.diskStorage({
 
 const fileFilter = (_req, file, cb) => {
   const ext = path.extname(file.originalname).toLowerCase();
-  if (!ALLOWED_MIME_TYPES.has(file.mimetype) || !ALLOWED_EXTENSIONS.has(ext)) {
-    const err = new Error('Unsupported file type. Allowed: JPG, PNG, WEBP, PDF, CSV, DOC/DOCX, XLS/XLSX.');
+  if (!ALLOWED_EXTENSIONS.has(ext) && !ALLOWED_MIME_TYPES.has(file.mimetype)) {
+    const err = new Error('Unsupported file type. Allowed: PDF, DOC/DOCX, XLS/XLSX, CSV, PPT/PPTX, TXT, ZIP, JPG, PNG, WEBP, SVG.');
     err.statusCode = 400;
     return cb(err, false);
   }

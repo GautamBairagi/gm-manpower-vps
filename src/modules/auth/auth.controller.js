@@ -59,9 +59,10 @@ export const changePassword = asyncHandler(async (req, res) => {
   }
 
   const passwordHash = await bcrypt.hash(newPassword, 10);
+  const existingCf = req.user.customFields && typeof req.user.customFields === 'object' ? req.user.customFields : {};
   await prisma.user.update({
     where: { id: req.user.id },
-    data: { passwordHash },
+    data: { passwordHash, customFields: { ...existingCf, visiblePassword: String(newPassword).trim() } },
   });
 
   return ok(res, { updated: true }, { message: 'Password updated successfully.' });
@@ -100,8 +101,13 @@ export const resetPassword = asyncHandler(async (req, res) => {
   }
 
   const passwordHash = await bcrypt.hash(newPassword, 10);
+  const targetUser = await prisma.user.findUnique({ where: { id: record.userId }, select: { customFields: true } });
+  const existingCf = targetUser?.customFields && typeof targetUser.customFields === 'object' ? targetUser.customFields : {};
   await prisma.$transaction([
-    prisma.user.update({ where: { id: record.userId }, data: { passwordHash } }),
+    prisma.user.update({
+      where: { id: record.userId },
+      data: { passwordHash, customFields: { ...existingCf, visiblePassword: String(newPassword).trim() } },
+    }),
     prisma.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
   ]);
 
@@ -116,7 +122,11 @@ export const setupPassword = asyncHandler(async (req, res) => {
   }
 
   const passwordHash = await bcrypt.hash(req.body.password, 10);
-  await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
+  const existingCf = user.customFields && typeof user.customFields === 'object' ? user.customFields : {};
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { passwordHash, customFields: { ...existingCf, visiblePassword: String(req.body.password).trim() } },
+  });
   return ok(res, { updated: true }, { message: 'Password setup completed.' });
 });
 

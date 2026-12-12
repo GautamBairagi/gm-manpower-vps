@@ -20,7 +20,15 @@ export const calculateDistanceMeters = (lat1, lon1, lat2, lon2) => {
 };
 
 export const evaluateGeofence = (userLat, userLon, location) => {
-  if (!location || location.latitude == null || location.longitude == null) {
+  if (
+    userLat == null ||
+    userLon == null ||
+    userLat === '' ||
+    userLon === '' ||
+    !location ||
+    location.latitude == null ||
+    location.longitude == null
+  ) {
     return { geofenceStatus: 'Unverified', geofenceDistanceMeters: null };
   }
 

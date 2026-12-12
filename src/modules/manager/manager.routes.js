@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
-import { authorizeRoles } from '../../middlewares/role.middleware.js';
+import { authorizeRoles, requireUserPermIfSet } from '../../middlewares/role.middleware.js';
 import {
   assignTask,
   createTeamReview,
@@ -27,7 +27,7 @@ router.get('/dashboard', getDashboard);
 router.get('/team', getTeam);
 router.get('/attendance', getTeamAttendance);
 router.get('/leaves', getTeamLeaves);
-router.patch('/leaves/:id/review', reviewLeave);
+router.patch('/leaves/:id/review', requireUserPermIfSet('leaveApproval'), reviewLeave);
 
 router.get('/tasks', getTeamTasks);
 router.post('/tasks', assignTask);

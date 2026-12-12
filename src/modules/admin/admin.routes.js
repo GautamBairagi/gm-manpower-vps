@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
-import { authorizeRoles } from '../../middlewares/role.middleware.js';
+import { authorizeRoles, authorizeRolesOrPerm } from '../../middlewares/role.middleware.js';
 import { upload } from '../../middlewares/upload.middleware.js';
 import { validateBody } from '../../middlewares/validate.middleware.js';
 import { departmentSchema, locationSchema } from '../../validators/core.validator.js';
@@ -13,6 +13,8 @@ import {
   createRole,
   createShift,
   createUser,
+  clearAuditLogs,
+  deleteAuditLog,
   deleteDepartment,
   deleteHoliday,
   deleteLocation,
@@ -36,6 +38,7 @@ import {
   getRoles,
   getShifts,
   getUserById,
+  impersonateUser,
   toggleUserActive,
   updateDepartment,
   updateHoliday,
@@ -53,6 +56,7 @@ import {
   createBenefit,
   createCalendar,
   createIntegration,
+  createManualAttendance,
   deleteAttendance,
   deleteBenefit,
   deleteCalendar,
@@ -75,17 +79,21 @@ router.use(authenticate);
 const adminOnly = authorizeRoles('ADMIN');
 const hrAndAdmin = authorizeRoles('ADMIN', 'HR');
 const staffRead = authorizeRoles('ADMIN', 'HR', 'MANAGER');
+const orgSettingsAccess = authorizeRolesOrPerm(['ADMIN'], 'adminSettings');
+const employeeMgmtAccess = authorizeRolesOrPerm(['ADMIN', 'HR'], 'employeeManagement');
+const attendanceMgmtAccess = authorizeRolesOrPerm(['ADMIN'], 'attendanceManagement');
+const reportsAccess = authorizeRolesOrPerm(['ADMIN', 'HR'], 'reportingAccess');
 
 router.get('/stats', adminOnly, getDashboardStats);
 router.get('/organization', getOrganization);
-router.patch('/organization', adminOnly, updateOrganization);
-router.post('/organization/logo', adminOnly, upload.single('file'), uploadOrganizationLogo);
-router.delete('/organization/logo', adminOnly, deleteOrganizationLogo);
+router.patch('/organization', orgSettingsAccess, updateOrganization);
+router.post('/organization/logo', orgSettingsAccess, upload.single('file'), uploadOrganizationLogo);
+router.delete('/organization/logo', orgSettingsAccess, deleteOrganizationLogo);
 
 router.get('/departments', getDepartments);
-router.post('/departments', adminOnly, validateBody(departmentSchema), createDepartment);
-router.patch('/departments/:id', adminOnly, updateDepartment);
-router.delete('/departments/:id', adminOnly, deleteDepartment);
+router.post('/departments', orgSettingsAccess, validateBody(departmentSchema), createDepartment);
+router.patch('/departments/:id', orgSettingsAccess, updateDepartment);
+router.delete('/departments/:id', orgSettingsAccess, deleteDepartment);
 
 router.get('/locations', getLocations);
 router.post('/locations', adminOnly, validateBody(locationSchema), createLocation);
@@ -94,12 +102,13 @@ router.delete('/locations/:id', adminOnly, deleteLocation);
 
 router.get('/users', staffRead, getAllUsers);
 router.get('/users/:id', staffRead, getUserById);
-router.post('/users', hrAndAdmin, createUser);
-router.patch('/users/:id', adminOnly, updateUser);
-router.post('/users/:id/toggle-active', hrAndAdmin, toggleUserActive);
-router.delete('/users/:id', adminOnly, deleteUser);
+router.post('/users', employeeMgmtAccess, createUser);
+router.patch('/users/:id', authorizeRolesOrPerm(['ADMIN'], 'employeeManagement'), updateUser);
+router.post('/users/:id/toggle-active', employeeMgmtAccess, toggleUserActive);
+router.post('/users/:id/impersonate', adminOnly, impersonateUser);
+router.delete('/users/:id', authorizeRolesOrPerm(['ADMIN'], 'employeeManagement'), deleteUser);
 
-router.get('/shifts', adminOnly, getShifts);
+router.get('/shifts', staffRead, getShifts);
 router.post('/shifts', adminOnly, createShift);
 router.patch('/shifts/:id', adminOnly, updateShift);
 router.delete('/shifts/:id', adminOnly, deleteShift);
@@ -125,10 +134,13 @@ router.post('/roles/:id/duplicate', adminOnly, duplicateRole);
 router.patch('/roles/:id', adminOnly, updateRole);
 router.delete('/roles/:id', adminOnly, deleteRole);
 
-router.get('/attendance', adminOnly, getAllAttendance);
-router.patch('/attendance/:id', adminOnly, updateAttendance);
-router.delete('/attendance/:id', adminOnly, deleteAttendance);
+router.get('/attendance', attendanceMgmtAccess, getAllAttendance);
+router.post('/attendance', attendanceMgmtAccess, createManualAttendance);
+router.patch('/attendance/:id', attendanceMgmtAccess, updateAttendance);
+router.delete('/attendance/:id', attendanceMgmtAccess, deleteAttendance);
 router.get('/audit-logs', adminOnly, getAuditLogs);
+router.delete('/audit-logs', adminOnly, clearAuditLogs);
+router.delete('/audit-logs/:id', adminOnly, deleteAuditLog);
 
 router.get('/calendars', adminOnly, getCalendars);
 router.post('/calendars', adminOnly, createCalendar);
@@ -148,6 +160,6 @@ router.post('/integrations', adminOnly, createIntegration);
 router.patch('/integrations/:id', adminOnly, updateIntegration);
 router.delete('/integrations/:id', adminOnly, deleteIntegration);
 
-router.get('/reports/data', hrAndAdmin, getReportSummary);
+router.get('/reports/data', reportsAccess, getReportSummary);
 
 export default router;

@@ -14,10 +14,16 @@ export const serializeUser = (u) => {
       }
     : u.employeeProfile;
 
+  const savedPermissions =
+    u.customFields && typeof u.customFields === 'object' && u.customFields.permissions && typeof u.customFields.permissions === 'object'
+      ? u.customFields.permissions
+      : undefined;
+
   return {
     ...rest,
     location: locationName,
     locationDetails: typeof locObj === 'object' ? locObj : null,
+    ...(savedPermissions !== undefined ? { permissions: savedPermissions } : {}),
     ...(profile !== undefined ? { employeeProfile: profile } : {}),
   };
 };

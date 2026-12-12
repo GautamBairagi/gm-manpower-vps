@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
-import { authorizeRoles } from '../../middlewares/role.middleware.js';
+import { authorizeRoles, requireUserPermIfSet } from '../../middlewares/role.middleware.js';
 import {
   createJob,
   deleteApplication,
+  deleteExit,
   deleteJob,
   getAllLeaves,
   getAllTickets,
@@ -30,6 +31,7 @@ import {
   getInterviews,
   getOffers,
   getOnboarding,
+  promoteOnboarding,
   reviewIncrementRequest,
   runPayrollBatch,
   scheduleInterview,
@@ -46,7 +48,7 @@ const hrAndAdmin = authorizeRoles('HR', 'ADMIN');
 const hrManagerAdmin = authorizeRoles('HR', 'MANAGER', 'ADMIN');
 
 router.get('/leaves', hrManagerAdmin, getAllLeaves);
-router.patch('/leaves/:id/review', hrManagerAdmin, reviewLeave);
+router.patch('/leaves/:id/review', hrManagerAdmin, requireUserPermIfSet('leaveApproval'), reviewLeave);
 
 router.get('/tickets', hrAndAdmin, getAllTickets);
 router.post('/tickets/:id/reply', hrAndAdmin, replyTicket);
@@ -54,10 +56,12 @@ router.patch('/tickets/:id/status', hrAndAdmin, updateTicketStatus);
 
 router.get('/exits', hrManagerAdmin, getExits);
 router.patch('/exits/:id', hrManagerAdmin, updateExitStatus);
+router.delete('/exits/:id', hrAndAdmin, deleteExit);
 
 router.get('/onboarding', hrAndAdmin, getOnboarding);
 router.post('/onboarding', hrAndAdmin, createOnboarding);
 router.patch('/onboarding/:id', hrAndAdmin, updateOnboarding);
+router.post('/onboarding/:id/promote', hrManagerAdmin, promoteOnboarding);
 router.delete('/onboarding/:id', hrAndAdmin, deleteOnboarding);
 
 router.get('/increments', hrManagerAdmin, getIncrementRequests);

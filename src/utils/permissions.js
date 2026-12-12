@@ -38,6 +38,7 @@ export const resolveUserPermissions = async (user) => {
     return 'FULL_ACCESS';
   }
 
+  let basePerms = null;
   if (user.organizationId) {
     const customRole = await Models.RoleDefinition.findFirst({
       where: {
@@ -47,9 +48,35 @@ export const resolveUserPermissions = async (user) => {
       },
     });
     if (customRole?.permissions && Object.keys(customRole.permissions).length > 0) {
-      return customRole.permissions;
+      basePerms = { ...customRole.permissions };
     }
   }
 
-  return buildRolePermissions(upperRole);
+  if (!basePerms) {
+    basePerms = buildRolePermissions(upperRole);
+  }
+
+  const userPerms = user.customFields && typeof user.customFields === 'object' ? user.customFields.permissions : null;
+  if (!userPerms || typeof userPerms !== 'object') {
+    return basePerms;
+  }
+
+  const merged = { ...basePerms };
+  const applyModules = (enabled, modules) => {
+    for (const mod of modules) {
+      if (enabled === true) {
+        if (!merged[mod]) merged[mod] = DEFAULT_ACTIONS;
+      } else if (enabled === false) {
+        delete merged[mod];
+      }
+    }
+  };
+
+  applyModules(userPerms.adminSettings, ['org_setup', 'departments', 'locations', 'settings']);
+  applyModules(userPerms.employeeManagement, ['users']);
+  applyModules(userPerms.reportingAccess, ['reports']);
+  applyModules(userPerms.leaveApproval, ['approvals', 'leave_approval']);
+  applyModules(userPerms.attendanceManagement, ['shift_management', 'attendance_review']);
+
+  return merged;
 };

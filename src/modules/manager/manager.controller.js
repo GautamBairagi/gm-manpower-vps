@@ -4,12 +4,13 @@ import { serializeAttendance, serializeEmployeeProfile } from '../../utils/seria
 
 const getOrgId = (req) => req.user?.organizationId;
 
-const formatLocalDate = (d) => {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-};
+const formatLocalDate = (d = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
 
 export const getDashboard = asyncHandler(async (req, res) => {
   const organizationId = getOrgId(req);
@@ -36,21 +37,27 @@ export const getDashboard = asyncHandler(async (req, res) => {
   });
   const allDateStrs = [...thisWeekDays, ...prevWeekDays].map((d) => d.dateStr);
 
-  const [teamSize, presentToday, pendingLeaveApprovals, openTasks, recentLogs] = await Promise.all([
-    prisma.employeeProfile.count({ where: { user: { organizationId } } }),
-    prisma.attendanceLog.count({ where: { user: { organizationId }, date: todayStr } }),
-    prisma.leaveRequest.count({ where: { user: { organizationId }, status: 'PENDING' } }),
+  const [teamSize, presentTodayLogs, pendingLeaveApprovals, openTasks, recentLogs] = await Promise.all([
+    prisma.employeeProfile.count({ where: { user: { organizationId, role: { not: 'ADMIN' } } } }),
+    prisma.attendanceLog.findMany({
+      where: { user: { organizationId, role: { not: 'ADMIN' }, employeeProfile: { isNot: null } }, date: todayStr },
+      distinct: ['userId'],
+      select: { userId: true },
+    }),
+    prisma.leaveRequest.count({ where: { user: { organizationId, role: { not: 'ADMIN' } }, status: 'PENDING' } }),
     prisma.task.count({
       where: {
         status: { not: 'Completed' },
-        assignee: { user: { organizationId } },
+        assignee: { user: { organizationId, role: { not: 'ADMIN' } } },
       },
     }),
     prisma.attendanceLog.findMany({
-      where: { user: { organizationId }, date: { in: allDateStrs } },
+      where: { user: { organizationId, role: { not: 'ADMIN' }, employeeProfile: { isNot: null } }, date: { in: allDateStrs } },
       select: { date: true, userId: true },
     }),
   ]);
+
+  const presentToday = presentTodayLogs.length;
 
   const countByDate = new Map();
   for (const log of recentLogs) {
@@ -103,6 +110,14 @@ export const reviewLeave = asyncHandler(async (req, res) => {
     where: { id: req.params.id },
     data: { status: req.body.status, reviewerNote: req.body.reviewerNote },
   });
+  await prisma.notification.create({
+    data: {
+      userId: leave.userId,
+      title: `Leave ${leave.status}`,
+      message: `Your ${leave.leaveType} leave request was marked ${leave.status}.`,
+      type: 'leave',
+    },
+  }).catch(() => {});
   return ok(res, leave);
 });
 
@@ -148,6 +163,16 @@ export const assignTask = asyncHandler(async (req, res) => {
     },
     include: { assignee: true },
   });
+  if (task.assignee?.userId) {
+    await prisma.notification.create({
+      data: {
+        userId: task.assignee.userId,
+        title: 'New Task Assigned',
+        message: `Task "${task.title}" (${task.priority}) has been assigned to you.`,
+        type: 'task',
+      },
+    }).catch(() => {});
+  }
   return created(res, { ...task, employeeId: task.assigneeId, employee: task.assignee });
 });
 

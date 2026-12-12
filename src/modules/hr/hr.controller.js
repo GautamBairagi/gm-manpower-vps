@@ -89,6 +89,14 @@ export const reviewLeave = asyncHandler(async (req, res) => {
     where: { id: req.params.id },
     data: { status: req.body.status, reviewerNote: req.body.reviewerNote },
   });
+  await prisma.notification.create({
+    data: {
+      userId: leave.userId,
+      title: `Leave ${leave.status}`,
+      message: `Your ${leave.leaveType} leave request was marked ${leave.status}.`,
+      type: 'leave',
+    },
+  }).catch(() => {});
   return ok(res, leave);
 });
 
@@ -115,6 +123,17 @@ export const replyTicket = asyncHandler(async (req, res) => {
       attachment: req.body.attachment || null,
     },
   });
+  const ticket = await prisma.helpDeskTicket.findUnique({ where: { id: req.params.id }, select: { userId: true, subject: true } });
+  if (ticket && ticket.userId !== req.user.id) {
+    await prisma.notification.create({
+      data: {
+        userId: ticket.userId,
+        title: 'Help Desk Reply',
+        message: `${req.user.name} replied on ticket "${ticket.subject}".`,
+        type: 'ticket',
+      },
+    }).catch(() => {});
+  }
   return created(res, msg);
 });
 
@@ -174,6 +193,11 @@ export const updateExitStatus = asyncHandler(async (req, res) => {
     include: exitUserInclude,
   });
   return ok(res, serializeExit(exit));
+});
+
+export const deleteExit = asyncHandler(async (req, res) => {
+  await prisma.resignation.delete({ where: { id: req.params.id } });
+  return ok(res, { deleted: true });
 });
 
 export const getPayrollSnapshots = asyncHandler(async (req, res) => {

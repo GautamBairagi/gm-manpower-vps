@@ -32,15 +32,15 @@ app.use(morgan(env.nodeEnv === 'development' ? 'dev' : 'combined'));
 app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: env.nodeEnv === 'production' ? 500 : 5000,
+    max: env.nodeEnv === 'production' ? 3000 : 5000,
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, message: 'Too many requests, please try again later.' },
   })
 );
 
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
 app.use('/uploads', express.static(path.resolve(process.cwd(), env.uploadDir)));
 app.use('/api', routes);

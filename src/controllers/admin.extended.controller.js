@@ -30,19 +30,57 @@ export const createAnnouncement = asyncHandler(async (req, res) => {
   return created(res, item);
 });
 
+const getManilaDateStr = (d = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+
 // Attendance Update / Delete
 const parseAttendanceTime = (baseDateStr, val) => {
   if (val === undefined) return undefined;
   if (val === null || val === '') return null;
   const s = String(val).trim();
   if (/^\d{2}:\d{2}(:\d{2})?$/.test(s)) {
-    const datePart = baseDateStr || new Date().toISOString().split('T')[0];
+    const datePart = baseDateStr || getManilaDateStr();
     const d = new Date(`${datePart}T${s.length === 5 ? `${s}:00` : s}`);
     return Number.isNaN(d.getTime()) ? undefined : d;
   }
   const d = new Date(s);
   return Number.isNaN(d.getTime()) ? undefined : d;
 };
+
+export const createManualAttendance = asyncHandler(async (req, res) => {
+  const organizationId = getOrgId(req);
+  const { userId, date, clockIn, clockOut, status, mode, notes, locationId } = req.body;
+  if (!userId) return fail(res, 'Employee is required', 400);
+
+  const targetUser = await Models.User.findFirst({
+    where: { id: userId, organizationId },
+    select: { id: true, locationId: true },
+  });
+  if (!targetUser) return fail(res, 'Employee not found', 404);
+
+  const baseDate = date || getManilaDateStr();
+  const parsedIn = parseAttendanceTime(baseDate, clockIn) || new Date(`${baseDate}T09:00:00`);
+  const parsedOut = clockOut ? parseAttendanceTime(baseDate, clockOut) : null;
+
+  const item = await Models.AttendanceLog.create({
+    data: {
+      userId: targetUser.id,
+      date: baseDate,
+      clockIn: parsedIn,
+      clockOut: parsedOut,
+      status: status || 'Present',
+      mode: mode || 'Office',
+      notes: notes || null,
+      locationId: locationId || targetUser.locationId || null,
+    },
+  });
+  return created(res, item);
+});
 
 export const updateAttendance = asyncHandler(async (req, res) => {
   const existing = await Models.AttendanceLog.findUnique({ where: { id: req.params.id } });

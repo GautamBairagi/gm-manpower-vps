@@ -4,11 +4,12 @@ import { prisma } from '../../config/prisma.js';
 import { env } from '../../config/env.js';
 import { asyncHandler, created, fail, ok } from '../../utils/apiResponse.js';
 import { evaluateGeofence } from '../../utils/geofence.js';
+import { saveBase64Image } from '../../utils/saveBase64Image.js';
 import { serializeAttendance, serializeUser } from '../../utils/serializers.js';
 
 export const getDashboard = asyncHandler(async (req, res) => {
   const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
+  const todayStr = formatLocalDate(now);
 
   // Compute Monday..Friday date strings for the current week
   const dayOfWeek = now.getDay(); // 0=Sun..6=Sat
@@ -27,7 +28,10 @@ export const getDashboard = asyncHandler(async (req, res) => {
 
   const [todayAttendance, weekLogs, tasks, goals, leaves, approvedLeaves, announcements] = await Promise.all([
     prisma.attendanceLog.findFirst({
-      where: { userId: req.user.id, date: todayStr },
+      where: {
+        userId: req.user.id,
+        OR: [{ clockOut: null }, { date: todayStr }],
+      },
       orderBy: { clockIn: 'desc' },
     }),
     prisma.attendanceLog.findMany({
@@ -93,6 +97,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
   });
 
   return ok(res, {
+    serverTime: now.toISOString(),
     employee: employeeSummary,
     locationDetails: req.user.location,
     attendance: {
@@ -119,39 +124,162 @@ export const getProfile = asyncHandler(async (req, res) => {
 });
 
 export const updateProfile = asyncHandler(async (req, res) => {
-  const { name, phone } = req.body;
+  const nextName = req.body.name || req.body.fullName;
+  const nextEmail = req.body.email !== undefined ? String(req.body.email).trim().toLowerCase() : undefined;
+  const nextPhone = req.body.phone;
+  const nextAvatar = req.body.avatar !== undefined ? req.body.avatar : req.body.avatarUrl;
+
+  if (nextEmail !== undefined) {
+    if (!nextEmail) {
+      return fail(res, 'Email cannot be empty', 400);
+    }
+    if (nextEmail !== String(req.user.email || '').toLowerCase()) {
+      const existingEmail = await prisma.user.findUnique({ where: { email: nextEmail } });
+      if (existingEmail && existingEmail.id !== req.user.id) {
+        return fail(res, 'This email is already in use by another account.', 400);
+      }
+    }
+  }
+
+  const existingCustomFields =
+    req.user.customFields && typeof req.user.customFields === 'object' && !Array.isArray(req.user.customFields)
+      ? req.user.customFields
+      : {};
+
+  const customFieldKeys = [
+    'phone',
+    'dob',
+    'gender',
+    'bloodGroup',
+    'address',
+    'city',
+    'country',
+    'emergencyName',
+    'emergencyPhone',
+    'emergencyRelation',
+    'bio',
+    'language',
+    'timezone',
+    'dateFormat',
+    'emailNotif',
+    'pushNotif',
+    'weeklySummary',
+    'department',
+    'reportingTo',
+    'joiningDate',
+    'location',
+    'employmentType',
+  ];
+
+  const nextCustomFields = { ...existingCustomFields };
+  let hasCustomFieldUpdates = false;
+  for (const key of customFieldKeys) {
+    if (req.body[key] !== undefined) {
+      nextCustomFields[key] = req.body[key];
+      hasCustomFieldUpdates = true;
+    }
+  }
+
+  const savedAvatar = nextAvatar !== undefined
+    ? await saveBase64Image(nextAvatar, 'avatars', `avatar_${req.user.id.slice(0, 8)}`)
+    : undefined;
+
   const updated = await prisma.user.update({
     where: { id: req.user.id },
     data: {
-      ...(name ? { name } : {}),
-      ...(req.user.employeeProfile && (name || phone)
+      ...(nextName ? { name: String(nextName).trim() } : {}),
+      ...(nextEmail !== undefined ? { email: nextEmail } : {}),
+      ...(savedAvatar !== undefined ? { avatar: savedAvatar } : {}),
+      ...(hasCustomFieldUpdates ? { customFields: nextCustomFields } : {}),
+      ...(req.user.employeeProfile && (nextName || nextPhone !== undefined)
         ? {
-            employeeProfile: {
-              update: {
-                ...(name ? { fullName: name } : {}),
-                ...(phone ? { phone } : {}),
-              },
+          employeeProfile: {
+            update: {
+              ...(nextName ? { fullName: String(nextName).trim() } : {}),
+              ...(nextPhone !== undefined ? { phone: nextPhone } : {}),
             },
-          }
+          },
+        }
         : {}),
     },
     include: { employeeProfile: true, location: true },
   });
-  const { passwordHash: _ignored, ...safeUser } = updated;
-  return ok(res, safeUser);
+  return ok(res, serializeUser(updated));
 });
 
-// Geo-Tagged Attendance
+// Geo-Tagged Attendance (Server Time in Asia/Manila GMT+8)
+const MANILA_TIMEZONE = 'Asia/Manila';
+
+const formatLocalDate = (d = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: MANILA_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+
+const getManilaMinutesOfDay = (d = new Date()) => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: MANILA_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+  const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+  return hh * 60 + mm;
+};
+
 export const clockIn = asyncHandler(async (req, res) => {
-  const { locationId, latitude, longitude, mode, photoProof, notes } = req.body;
+  const existingOpen = await prisma.attendanceLog.findFirst({
+    where: { userId: req.user.id, clockOut: null },
+    orderBy: { clockIn: 'desc' },
+  });
+  if (existingOpen) {
+    return fail(res, 'You are already clocked in. Please clock out first.', 400);
+  }
+
+  const { locationId, latitude, longitude, gpsAccuracy, mode, photoProof, notes } = req.body;
+  const latNum = latitude !== null && latitude !== undefined && latitude !== '' ? Number(latitude) : NaN;
+  const lngNum = longitude !== null && longitude !== undefined && longitude !== '' ? Number(longitude) : NaN;
+  if (
+    !Number.isFinite(latNum) ||
+    !Number.isFinite(lngNum) ||
+    latNum < -90 ||
+    latNum > 90 ||
+    lngNum < -180 ||
+    lngNum > 180 ||
+    (latNum === 0 && lngNum === 0)
+  ) {
+    return fail(res, 'Valid live GPS coordinates are required before clocking in.', 400);
+  }
+  if (gpsAccuracy !== null && gpsAccuracy !== undefined && gpsAccuracy !== '') {
+    const accNum = Number(gpsAccuracy);
+    if (!Number.isFinite(accNum) || accNum < 0 || accNum > 5000) {
+      return fail(res, 'GPS accuracy is too low or invalid. Please enable high-accuracy live GPS.', 400);
+    }
+  }
+
   const targetLocationId = locationId || req.user.locationId;
   const location = targetLocationId
     ? await prisma.location.findUnique({ where: { id: targetLocationId } })
     : null;
 
   const { geofenceStatus, geofenceDistanceMeters } = evaluateGeofence(latitude, longitude, location);
+  if (location && location.latitude != null && location.longitude != null) {
+    if (geofenceStatus === 'Outside Geofence') {
+      return fail(
+        res,
+        `Outside geofence (${geofenceDistanceMeters}m away; allowed radius ${location.geofenceRadiusMeters || 250}m). Clock-in is not allowed.`,
+        403
+      );
+    }
+    if (geofenceStatus === 'Unverified') {
+      return fail(res, 'Live GPS location is required to verify geofence before clocking in.', 400);
+    }
+  }
   const now = new Date();
-  const dateStr = now.toISOString().split('T')[0];
+  const dateStr = formatLocalDate(now);
 
   const assignedShift = req.user.employeeProfile?.shift
     || (req.user.organizationId
@@ -159,22 +287,27 @@ export const clockIn = asyncHandler(async (req, res) => {
       : null);
 
   let computedStatus = 'Present';
+  const nowMin = getManilaMinutesOfDay(now);
   if (assignedShift?.startTime) {
     const [sh, sm] = String(assignedShift.startTime).split(':').map(Number);
     if (!Number.isNaN(sh) && !Number.isNaN(sm)) {
       const shiftStartMin = sh * 60 + sm;
       const graceInMin = Number(assignedShift.graceInMin ?? 15);
-      const nowMin = now.getHours() * 60 + now.getMinutes();
       if (nowMin > shiftStartMin + graceInMin) {
         computedStatus = 'Late';
       }
     }
   } else {
-    const nowMin = now.getHours() * 60 + now.getMinutes();
     if (nowMin > 9 * 60 + 15) {
       computedStatus = 'Late';
     }
   }
+
+  const savedPhotoProof = await saveBase64Image(
+    photoProof,
+    `attendance/${dateStr.slice(0, 7)}`,
+    `att_${req.user.id.slice(0, 8)}`
+  );
 
   const log = await prisma.attendanceLog.create({
     data: {
@@ -188,7 +321,7 @@ export const clockIn = asyncHandler(async (req, res) => {
       longitude: longitude != null ? Number(longitude) : null,
       geofenceStatus,
       geofenceDistanceMeters,
-      photoProof: photoProof || null,
+      photoProof: savedPhotoProof,
       notes: notes || null,
     },
     include: { location: true },
@@ -207,12 +340,13 @@ export const clockOut = asyncHandler(async (req, res) => {
     return ok(res, { isClockedIn: false, status: 'Not Clocked In', alreadyClockedOut: true }, 'No active clock-in session found');
   }
 
-  const updated = await prisma.attendanceLog.update({
-    where: { id: active.id },
-    data: { clockOut: new Date() },
+  const now = new Date();
+  await prisma.attendanceLog.updateMany({
+    where: { userId: req.user.id, clockOut: null },
+    data: { clockOut: now },
   });
 
-  return ok(res, updated);
+  return ok(res, { ...active, clockOut: now, isClockedIn: false });
 });
 
 export const getAttendanceHistory = asyncHandler(async (req, res) => {
@@ -237,8 +371,8 @@ export const getAttendanceHistory = asyncHandler(async (req, res) => {
 
   let totalWorkedMinutes = 0;
   let overtimeLogsCount = 0;
-  let presentDaysCount = 0;
-  let lateDaysCount = 0;
+  const presentDates = new Set();
+  const lateDates = new Set();
 
   const enriched = logs.map((log) => {
     const base = serializeAttendance(log);
@@ -250,8 +384,9 @@ export const getAttendanceHistory = asyncHandler(async (req, res) => {
 
     totalWorkedMinutes += workedMin;
     if (overtimeMinutes > 0) overtimeLogsCount += 1;
-    if (log.status === 'Present' || log.status === 'Late') presentDaysCount += 1;
-    if (log.status === 'Late') lateDaysCount += 1;
+    const dateKey = log.date || (log.clockIn ? formatLocalDate(new Date(log.clockIn)) : log.id);
+    if (log.status === 'Present' || log.status === 'Late') presentDates.add(dateKey);
+    if (log.status === 'Late') lateDates.add(dateKey);
 
     return {
       ...base,
@@ -263,10 +398,11 @@ export const getAttendanceHistory = asyncHandler(async (req, res) => {
 
   return res.json({
     success: true,
+    serverTime: new Date().toISOString(),
     data: enriched,
     summary: {
-      presentDays: presentDaysCount,
-      lateDays: lateDaysCount,
+      presentDays: presentDates.size,
+      lateDays: lateDates.size,
       totalWorkedHours: Number((totalWorkedMinutes / 60).toFixed(1)),
       overtimeLogs: overtimeLogsCount,
     },
@@ -298,9 +434,20 @@ export const requestLeave = asyncHandler(async (req, res) => {
 });
 
 export const cancelLeave = asyncHandler(async (req, res) => {
-  await prisma.leaveRequest.deleteMany({
-    where: { id: req.params.id, userId: req.user.id, status: 'PENDING' },
+  const existing = await prisma.leaveRequest.findFirst({
+    where: { id: req.params.id, userId: req.user.id },
   });
+  if (!existing) {
+    return ok(res, { cancelled: true });
+  }
+  if (existing.status === 'PENDING') {
+    await prisma.leaveRequest.delete({ where: { id: existing.id } });
+  } else if (existing.status === 'APPROVED' || existing.status === 'MANAGER_APPROVED') {
+    await prisma.leaveRequest.update({
+      where: { id: existing.id },
+      data: { status: 'CANCELLED' },
+    });
+  }
   return ok(res, { cancelled: true });
 });
 
@@ -314,7 +461,7 @@ export const getDocuments = asyncHandler(async (req, res) => {
 });
 
 export const uploadDocument = asyncHandler(async (req, res) => {
-  const fileUrl = req.file ? `/uploads/${req.file.filename}` : req.body.fileUrl || '';
+  const fileUrl = req.file ? `/uploads/${req.file.filename}` : req.body.fileUrl || req.body.content || '';
   const doc = await prisma.employeeDocument.create({
     data: {
       userId: req.user.id,
@@ -437,12 +584,12 @@ export const upsertSkill = asyncHandler(async (req, res) => {
 
   const skill = existing
     ? await prisma.employeeSkill.update({
-        where: { id: existing.id },
-        data: { level, category },
-      })
+      where: { id: existing.id },
+      data: { level, category },
+    })
     : await prisma.employeeSkill.create({
-        data: { userId: req.user.id, name, level, category },
-      });
+      data: { userId: req.user.id, name, level, category },
+    });
 
   return created(res, skill);
 });
@@ -452,6 +599,40 @@ export const deleteSkill = asyncHandler(async (req, res) => {
     where: { id: req.params.id, userId: req.user.id },
   });
   return ok(res, { deleted: true });
+});
+
+export const requestReview = asyncHandler(async (req, res) => {
+  const message = String(
+    req.body?.message || 'Employee requested a 360-degree performance evaluation and feedback session.'
+  ).trim();
+  const orgId = req.user.organizationId;
+  const managerUserId = req.user.employeeProfile?.manager?.userId || null;
+
+  const recipients = await prisma.user.findMany({
+    where: {
+      organizationId: orgId,
+      isActive: true,
+      id: { not: req.user.id },
+      OR: [
+        { role: { in: ['ADMIN', 'HR'] } },
+        ...(managerUserId ? [{ id: managerUserId }] : []),
+      ],
+    },
+    select: { id: true },
+  });
+
+  if (recipients.length > 0) {
+    await prisma.notification.createMany({
+      data: recipients.map((r) => ({
+        userId: r.id,
+        title: 'Performance Review Requested',
+        message: `${req.user.name} requested a performance review: ${message}`,
+        type: 'performance',
+      })),
+    });
+  }
+
+  return created(res, { requested: true, message });
 });
 
 // Helpdesk Tickets & Resignations & Reimbursements
@@ -508,6 +689,14 @@ export const getResignation = asyncHandler(async (req, res) => {
   return ok(res, item);
 });
 
+export const withdrawResignation = asyncHandler(async (req, res) => {
+  const result = await prisma.resignation.deleteMany({
+    where: { id: req.params.id, userId: req.user.id },
+  });
+  if (result.count === 0) return fail(res, 'Resignation not found', 404);
+  return ok(res, { deleted: true });
+});
+
 export const getReimbursements = asyncHandler(async (_req, res) => ok(res, []));
 
 export const createReimbursement = asyncHandler(async (_req, res) => {
@@ -556,6 +745,20 @@ export const getEmployeeTasks = asyncHandler(async (req, res) => {
     orderBy: { createdAt: 'desc' },
   });
   return ok(res, tasks);
+});
+
+export const updateEmployeeTaskStatus = asyncHandler(async (req, res) => {
+  const profileId = req.user.employeeProfile?.id;
+  if (!profileId) return fail(res, 'Employee profile not found', 404);
+  const existing = await prisma.task.findFirst({
+    where: { id: req.params.id, assigneeId: profileId },
+  });
+  if (!existing) return fail(res, 'Task not found', 404);
+  const task = await prisma.task.update({
+    where: { id: existing.id },
+    data: { status: req.body.status || existing.status },
+  });
+  return ok(res, task);
 });
 
 export const getDocumentsDashboard = asyncHandler(async (req, res) => {
@@ -639,7 +842,7 @@ export const aiCopilotChat = asyncHandler(async (req, res) => {
   const orgId = req.user.organizationId;
   const role = String(req.user.role || 'EMPLOYEE').toUpperCase();
   const isElevated = ['ADMIN', 'HR', 'MANAGER', 'SUPER_ADMIN'].includes(role);
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = formatLocalDate(new Date());
 
   if (!message) {
     return ok(res, { reply: 'Please enter a question to query your workspace data.' });
@@ -745,4 +948,89 @@ export const aiCopilotChat = asyncHandler(async (req, res) => {
   return ok(res, {
     reply: `Live Workspace Summary (${todayStr}):\n• Active Users: ${userCount}\n• Locations: ${locCount}\n• Departments: ${deptCount}\n• Today's Check-ins: ${attToday}\n• Pending Leaves: ${pendingLeaves}\n\nAsk about locations, departments, attendance, leaves, or tasks/goals for details.`,
   });
+});
+
+function detectDocumentCategory(text) {
+  const s = String(text || '').toLowerCase();
+  if (/(passport|aadhaar|aadhar|pan\b|national.?id|driver|license|identity|voter|ssn)/.test(s)) {
+    return 'Identity Documents';
+  }
+  if (/(tax|form.?16|itr|w-?2|1099|bir|tin\b|tds|gst)/.test(s)) {
+    return 'Tax Documents';
+  }
+  if (/(contract|agreement|nda|memorandum|mou|terms)/.test(s)) {
+    return 'Contracts';
+  }
+  if (/(certificate|certification|diploma|award|completion)/.test(s)) {
+    return 'Certificates';
+  }
+  if (/(degree|university|college|school|transcript|marksheet|education|bachelor|master)/.test(s)) {
+    return 'Education';
+  }
+  if (/(offer|appointment|relieving|experience|payslip|salary|employment|joining)/.test(s)) {
+    return 'Employment';
+  }
+  return 'Other';
+}
+
+export const analyzeDocument = asyncHandler(async (req, res) => {
+  if (!req.file) {
+    return fail(res, 'Please select a document file to analyze.', 400);
+  }
+
+  const filePath = req.file.path;
+  try {
+    const originalName = req.file.originalname || 'document';
+    const ext = path.extname(originalName).toLowerCase();
+    const sizeKb = req.file.size / 1024;
+    const fileSize = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(sizeKb))} KB`;
+
+    let textSample = '';
+    const extraFields = {};
+
+    if (ext === '.txt' || req.file.mimetype?.startsWith('text/')) {
+      const raw = await fs.promises.readFile(filePath, 'utf8');
+      textSample = raw.slice(0, 8000);
+      const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const words = raw.trim() ? raw.trim().split(/\s+/).length : 0;
+      extraFields.line_count = lines.length;
+      extraFields.word_count = words;
+      const emailMatch = textSample.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+      if (emailMatch) extraFields.detected_email = emailMatch[0];
+      const dateMatch = textSample.match(/\b(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/);
+      if (dateMatch) extraFields.detected_date = dateMatch[0];
+    } else if (ext === '.pdf') {
+      const buf = await fs.promises.readFile(filePath);
+      const rawLatin = buf.toString('latin1', 0, Math.min(buf.length, 200000));
+      const pageMatches = rawLatin.match(/\/Type\s*\/Page[^s]/g);
+      if (pageMatches?.length) extraFields.estimated_pages = pageMatches.length;
+      textSample = rawLatin.replace(/[^\x20-\x7E\n]/g, ' ').replace(/\s+/g, ' ').slice(0, 4000);
+    }
+
+    const documentType = detectDocumentCategory(`${originalName} ${textSample}`);
+    const extractedData = {
+      file_name: originalName,
+      file_format: ext.replace('.', '').toUpperCase() || 'FILE',
+      file_size: fileSize,
+      mime_type: req.file.mimetype || 'application/octet-stream',
+      ...extraFields,
+    };
+
+    const summary = textSample && ext === '.txt'
+      ? `Analyzed "${originalName}" (${fileSize}, ${extraFields.word_count || 0} words). Classified under "${documentType}".`
+      : `Analyzed "${originalName}" (${extractedData.file_format}, ${fileSize}). Classified under "${documentType}" and ready to save to your vault.`;
+
+    return ok(res, {
+      document: {
+        documentType,
+        language: 'English',
+      },
+      extractedData,
+      summary,
+    });
+  } finally {
+    if (filePath) {
+      await fs.promises.unlink(filePath).catch(() => {});
+    }
+  }
 });

@@ -6,6 +6,7 @@ import { leaveRequestSchema } from '../../validators/core.validator.js';
 import {
   acknowledgePolicy,
   aiCopilotChat,
+  analyzeDocument,
   cancelLeave,
   clockIn,
   clockOut,
@@ -35,11 +36,14 @@ import {
   replyTicket,
   requestIncrement,
   requestLeave,
+  requestReview,
   submitResignation,
+  updateEmployeeTaskStatus,
   updateGoal,
   updateProfile,
   uploadDocument,
   upsertSkill,
+  withdrawResignation,
 } from './employee.controller.js';
 
 const router = Router();
@@ -63,6 +67,7 @@ router.post('/policies/:id/acknowledge', acknowledgePolicy);
 router.get('/benefits', getEmployeeBenefits);
 router.post('/benefits/:id/enroll', enrollBenefit);
 router.get('/tasks', getEmployeeTasks);
+router.patch('/tasks/:id', updateEmployeeTaskStatus);
 
 router.get('/documents', getDocuments);
 router.get('/documents/dashboard', getDocumentsDashboard);
@@ -77,6 +82,7 @@ router.patch('/performance/goals/:id', updateGoal);
 router.delete('/performance/goals/:id', deleteGoal);
 router.post('/performance/skills', upsertSkill);
 router.delete('/performance/skills/:id', deleteSkill);
+router.post('/performance/request-review', requestReview);
 
 router.get('/tickets', getTickets);
 router.post('/tickets', createTicket);
@@ -85,9 +91,11 @@ router.delete('/tickets/:id/messages/:msgId', deleteTicketMessage);
 
 router.post('/increments', requestIncrement);
 router.post('/ai/copilot', aiCopilotChat);
+router.post('/ai/document-analyze', upload.single('file'), analyzeDocument);
 
 router.get('/resignation', getResignation);
 router.post('/resignation', submitResignation);
+router.delete('/resignation/:id', withdrawResignation);
 
 router.get('/reimbursements', getReimbursements);
 router.post('/reimbursements', createReimbursement);
