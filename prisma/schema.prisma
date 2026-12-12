@@ -20,6 +20,8 @@ enum OrgStatus {
   SUSPENDED
 }
 
+
+
 model Organization {
   id               String             @id @default(cuid())
   name             String
@@ -50,6 +52,7 @@ model Organization {
   updatedAt        DateTime           @updatedAt
 
   @@index([status])
+  @@map("organization")
 }
 
 model User {
@@ -83,6 +86,7 @@ model User {
   updatedAt             DateTime           @updatedAt
 
   @@index([organizationId, role])
+  @@map("user")
 }
 
 model EmployeeProfile {
@@ -109,6 +113,7 @@ model EmployeeProfile {
   reviews          PerformanceReview[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
+  @@map("employeeprofile")
 }
 
 model Department {
@@ -124,6 +129,7 @@ model Department {
   employees      EmployeeProfile[]
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
+  @@map("department")
 }
 
 model Location {
@@ -148,6 +154,7 @@ model Location {
   attendanceLogs       AttendanceLog[]
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
+  @@map("location")
 }
 
 model Shift {
@@ -165,6 +172,7 @@ model Shift {
   employees        EmployeeProfile[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
+  @@map("shift")
 }
 
 model OvertimePolicy {
@@ -181,6 +189,7 @@ model OvertimePolicy {
   employees          EmployeeProfile[]
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
+  @@map("overtimepolicy")
 }
 
 model AttendanceLog {
@@ -205,6 +214,7 @@ model AttendanceLog {
 
   @@index([userId, date])
   @@index([locationId, date])
+  @@map("attendancelog")
 }
 
 model LeaveRequest {
@@ -222,6 +232,7 @@ model LeaveRequest {
   updatedAt    DateTime @updatedAt
 
   @@index([userId, status])
+  @@map("leaverequest")
 }
 
 model Task {
@@ -235,6 +246,7 @@ model Task {
   assignee    EmployeeProfile? @relation(fields: [assigneeId], references: [id])
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
+  @@map("task")
 }
 
 model EmployeeDocument {
@@ -247,6 +259,7 @@ model EmployeeDocument {
   fileUrl    String   @db.LongText
   uploadedBy String   @default("Employee")
   createdAt  DateTime @default(now())
+  @@map("employeedocument")
 }
 
 model PerformanceGoal {
@@ -261,6 +274,7 @@ model PerformanceGoal {
   dueDate   DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+  @@map("performancegoal")
 }
 
 model EmployeeSkill {
@@ -271,6 +285,7 @@ model EmployeeSkill {
   level     Int      @default(50)
   category  String   @default("General")
   createdAt DateTime @default(now())
+  @@map("employeeskill")
 }
 
 model PerformanceReview {
@@ -283,6 +298,7 @@ model PerformanceReview {
   text       String          @db.Text
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt
+    @@map("performancereview")
 }
 
 model HelpDeskTicket {
@@ -296,6 +312,7 @@ model HelpDeskTicket {
   messages  TicketMessage[]
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt
+  @@map("helpdeskticket")
 }
 
 model TicketMessage {
@@ -309,6 +326,9 @@ model TicketMessage {
   text       String         @db.Text
   attachment String?        @db.Text
   createdAt  DateTime       @default(now())
+  @@map("ticketmessage")
+
+
 }
 
 model Policy {
@@ -327,7 +347,9 @@ model Policy {
   updatedAt        DateTime                @updatedAt
 
   @@index([organizationId, status])
+  @@map("policy")
 }
+
 
 model RoleDefinition {
   id             String       @id @default(cuid())
@@ -340,7 +362,11 @@ model RoleDefinition {
   archived       Boolean      @default(false)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+  @@map("roledefinition")
 }
+
+
+
 
 model Resignation {
   id              String    @id @default(cuid())
@@ -352,6 +378,7 @@ model Resignation {
   clearanceStatus Json?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+  @@map("resignation")
 }
 
 model IncrementRequest {
@@ -364,7 +391,10 @@ model IncrementRequest {
   status          String   @default("Pending")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+  @@map("incrementrequest")
 }
+
+
 
 model ApprovalWorkflow {
   id             String       @id @default(cuid())
@@ -378,6 +408,7 @@ model ApprovalWorkflow {
   steps          Json?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+  @@map("approvalworkflow")
 }
 
 model Notification {
@@ -388,6 +419,7 @@ model Notification {
   message   String   @db.Text
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
+  @@map("notification")
 }
 
 model AuditLog {
@@ -400,6 +432,7 @@ model AuditLog {
   actor          String
   details        String?       @db.Text
   createdAt      DateTime      @default(now())
+  @@map("auditlog")
 }
 
 model BackupRecord {
@@ -414,7 +447,9 @@ model BackupRecord {
   checksumSha256  String?
   storageProvider String       @default("LOCAL")
   createdAt       DateTime     @default(now())
+  @@map("backuprecord")
 }
+
 
 model OnboardingItem {
   id             String       @id @default(cuid())
@@ -433,6 +468,7 @@ model OnboardingItem {
   updatedAt      DateTime     @updatedAt
 
   @@index([organizationId, status])
+  @@map("onboardingitem")
 }
 
 model Announcement {
@@ -447,7 +483,9 @@ model Announcement {
   createdAt      DateTime     @default(now())
 
   @@index([organizationId, createdAt])
+  @@map("announcement")
 }
+
 
 model PolicyAcknowledgement {
   id             String   @id @default(cuid())
@@ -458,6 +496,7 @@ model PolicyAcknowledgement {
   acknowledgedAt DateTime @default(now())
 
   @@unique([policyId, userId])
+  @@map("policyacknowledgement")
 }
 
 model Integration {
@@ -472,7 +511,9 @@ model Integration {
   updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
+  @@map("integration")
 }
+
 
 model DemoRequest {
   id          String   @id @default(cuid())
@@ -484,6 +525,7 @@ model DemoRequest {
   notes       String?  @db.Text
   status      String   @default("Scheduled")
   createdAt   DateTime @default(now())
+  @@map("demorequest")
 }
 
 model ContactInquiry {
@@ -494,6 +536,7 @@ model ContactInquiry {
   message   String   @db.Text
   status    String   @default("Received")
   createdAt DateTime @default(now())
+  @@map("contactinquiry")
 }
 
 
@@ -506,4 +549,6 @@ model PasswordResetToken {
   createdAt DateTime @default(now())
 
   @@index([userId])
+  @@map("passwordresettoken")
 }
+
