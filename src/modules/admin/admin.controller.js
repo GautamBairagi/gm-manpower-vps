@@ -4,7 +4,8 @@ import { asyncHandler, created, fail, ok } from '../../utils/apiResponse.js';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination.js';
 import { recordAuditLog } from '../../utils/auditLogger.js';
 import { serializeAttendance, serializeUser } from '../../utils/serializers.js';
-import { saveBase64Image } from '../../utils/saveBase64Image.js';
+import { resolveImageAsset } from '../../utils/saveBase64Image.js';
+import { uploadImageFileToCloud } from '../../utils/cloudStorage.js';
 import { signToken } from '../../utils/jwt.js';
 
 const getOrgId = (req) => req.user?.organizationId;
@@ -342,6 +343,7 @@ export const getAllUsers = asyncHandler(async (req, res) => {
         isActive: true,
         status: true,
         avatar: true,
+        avatarPublicId: true,
         lastLoginAt: true,
         locationId: true,
         location: true,
@@ -372,6 +374,7 @@ export const getUserById = asyncHandler(async (req, res) => {
       isActive: true,
       status: true,
       avatar: true,
+      avatarPublicId: true,
       lastLoginAt: true,
       locationId: true,
       location: true,
@@ -411,6 +414,8 @@ export const createUser = asyncHandler(async (req, res) => {
     managerId,
     avatar,
     img,
+    avatarPublicId,
+    publicId,
     status,
     customFields,
     permissions,
@@ -443,7 +448,13 @@ export const createUser = asyncHandler(async (req, res) => {
         }))
     : [];
 
-  const savedAvatar = await saveBase64Image(avatar || img || null, 'avatars', 'avatar');
+  const rawAvatar = avatar !== undefined ? avatar : img;
+  const avatarAsset = await resolveImageAsset(
+    rawAvatar ?? null,
+    'avatars',
+    'avatar',
+    avatarPublicId !== undefined ? avatarPublicId : publicId
+  );
 
   const user = await prisma.user.create({
     data: {
@@ -452,7 +463,8 @@ export const createUser = asyncHandler(async (req, res) => {
       name: displayName,
       role: resolvedRole,
       status: status || 'Active',
-      avatar: savedAvatar,
+      avatar: avatarAsset?.url ?? null,
+      avatarPublicId: avatarAsset?.publicId ?? null,
       organizationId,
       locationId: resolvedLocId,
       customFields: {
@@ -514,6 +526,8 @@ export const updateUser = asyncHandler(async (req, res) => {
     managerId,
     avatar,
     img,
+    avatarPublicId,
+    publicId,
     documents,
     permissions,
   } = req.body;
@@ -561,9 +575,42 @@ export const updateUser = asyncHandler(async (req, res) => {
     nextPasswordHash = await bcrypt.hash(password.trim(), 10);
   }
 
-  const savedAvatar = resolvedAvatar !== undefined
-    ? await saveBase64Image(resolvedAvatar, 'avatars', `avatar_${req.params.id.slice(0, 8)}`)
-    : undefined;
+  const incomingPublicId = avatarPublicId !== undefined ? avatarPublicId : publicId;
+  let avatarUpdateData = {};
+  if (resolvedAvatar !== undefined) {
+    const isUnchangedExisting =
+      resolvedAvatar === existing.avatar && incomingPublicId === undefined && !String(resolvedAvatar || '').startsWith('data:');
+    if (!isUnchangedExisting) {
+      const resolvedAsset = await resolveImageAsset(
+        resolvedAvatar,
+        'avatars',
+        `avatar_${req.params.id.slice(0, 8)}`,
+        incomingPublicId
+      );
+      avatarUpdateData = {
+        avatar: resolvedAsset.url,
+        avatarPublicId: resolvedAsset.publicId,
+      };
+    }
+  } else if (incomingPublicId !== undefined) {
+    if (incomingPublicId === null || incomingPublicId === '') {
+      if (existing.avatar) {
+        return fail(res, 'avatarPublicId cannot be cleared while an avatar URL is still set.', 400);
+      }
+      avatarUpdateData = { avatarPublicId: null };
+    } else {
+      const resolvedAsset = await resolveImageAsset(
+        existing.avatar || '',
+        'avatars',
+        `avatar_${req.params.id.slice(0, 8)}`,
+        incomingPublicId
+      );
+      avatarUpdateData = {
+        avatar: resolvedAsset.url,
+        avatarPublicId: resolvedAsset.publicId,
+      };
+    }
+  }
 
   const user = await prisma.user.update({
     where: { id: req.params.id },
@@ -574,7 +621,7 @@ export const updateUser = asyncHandler(async (req, res) => {
       ...(isActive !== undefined ? { isActive } : {}),
       ...(status !== undefined ? { status, isActive: status !== 'Inactive' } : {}),
       ...(resolvedLocId !== undefined ? { locationId: resolvedLocId } : {}),
-      ...(savedAvatar !== undefined ? { avatar: savedAvatar } : {}),
+      ...avatarUpdateData,
       ...(customFields !== undefined || permissions !== undefined || nextPasswordHash
         ? {
             customFields: {
@@ -821,6 +868,7 @@ export const getAllAttendance = asyncHandler(async (req, res) => {
   const where = {
     user: {
       organizationId: getOrgId(req),
+      role: 'EMPLOYEE',
       ...(search ? { OR: [{ name: { contains: search } }, { email: { contains: search } }] } : {}),
     },
     ...(date ? { date: String(date) } : {}),
@@ -831,7 +879,7 @@ export const getAllAttendance = asyncHandler(async (req, res) => {
   const [logs, total] = await Promise.all([
     prisma.attendanceLog.findMany({
       where,
-      include: { user: { select: { id: true, name: true, email: true, employeeProfile: true } }, location: true },
+      include: { user: { select: { id: true, name: true, email: true, avatar: true, employeeProfile: true } }, location: true },
       orderBy: { clockIn: 'desc' },
       skip,
       take: limit,
@@ -897,10 +945,12 @@ export const duplicateRole = asyncHandler(async (req, res) => {
 
 export const uploadOrganizationLogo = asyncHandler(async (req, res) => {
   if (!req.file) return fail(res, 'Logo image file is required', 400);
-  const logoUrl = `/uploads/${req.file.filename}`;
+  const uploaded = await uploadImageFileToCloud(req.file, 'logos');
+  const logoUrl = uploaded.url;
+  const logoPublicId = uploaded.publicId;
   await prisma.organization.update({
     where: { id: getOrgId(req) },
-    data: { logoUrl },
+    data: { logoUrl, logoPublicId },
   });
   await recordAuditLog({
     organizationId: getOrgId(req),
@@ -908,13 +958,19 @@ export const uploadOrganizationLogo = asyncHandler(async (req, res) => {
     module: 'Organization',
     actor: req.user.name,
   });
-  return ok(res, { logoUrl, url: logoUrl });
+  return ok(res, {
+    logoUrl,
+    url: logoUrl,
+    logoPublicId,
+    publicId: logoPublicId,
+    resourceType: uploaded.resourceType,
+  });
 });
 
 export const deleteOrganizationLogo = asyncHandler(async (req, res) => {
   await prisma.organization.update({
     where: { id: getOrgId(req) },
-    data: { logoUrl: null },
+    data: { logoUrl: null, logoPublicId: null },
   });
   return ok(res, { deleted: true });
 });

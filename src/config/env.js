@@ -27,4 +27,11 @@ export const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   uploadDir: process.env.UPLOAD_DIR || 'uploads',
   maxFileSizeBytes: (Number(process.env.MAX_FILE_SIZE_MB) || 10) * 1024 * 1024,
+  cloudinaryCloudName: String(process.env.CLOUDINARY_CLOUD_NAME || '').trim(),
+  cloudinaryApiKey: String(process.env.CLOUDINARY_API_KEY || '').trim(),
+  cloudinaryApiSecret: String(process.env.CLOUDINARY_API_SECRET || '').trim(),
+  cloudinaryBaseFolder: String(process.env.CLOUDINARY_BASE_FOLDER || 'gw-manpower').trim() || 'gw-manpower',
 };
+
+export const isCloudinaryConfigured = () =>
+  Boolean(env.cloudinaryCloudName && env.cloudinaryApiKey && env.cloudinaryApiSecret);

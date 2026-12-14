@@ -54,7 +54,7 @@ router.get('/dashboard', getDashboard);
 router.get('/profile', getProfile);
 router.patch('/profile', updateProfile);
 
-router.post('/attendance/clock-in', clockIn);
+router.post('/attendance/clock-in', upload.single('photo'), clockIn);
 router.post('/attendance/clock-out', clockOut);
 router.get('/attendance/history', getAttendanceHistory);
 
@@ -86,7 +86,7 @@ router.post('/performance/request-review', requestReview);
 
 router.get('/tickets', getTickets);
 router.post('/tickets', createTicket);
-router.post('/tickets/:id/reply', replyTicket);
+router.post('/tickets/:id/reply', upload.single('file'), replyTicket);
 router.delete('/tickets/:id/messages/:msgId', deleteTicketMessage);
 
 router.post('/increments', requestIncrement);

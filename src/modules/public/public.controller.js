@@ -7,11 +7,7 @@ export const getPricingPlans = asyncHandler(async (_req, res) => {
 });
 
 export const getAvailableJobs = asyncHandler(async (_req, res) => {
-  const jobs = await prisma.jobPost.findMany({
-    where: { isActive: true, status: 'Published' },
-    orderBy: { createdAt: 'desc' },
-  });
-  return ok(res, jobs);
+  return ok(res, []);
 });
 
 export const registerOrganization = asyncHandler(async (req, res) => {

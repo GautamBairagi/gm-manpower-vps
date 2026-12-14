@@ -145,6 +145,7 @@ export const getReportSummary = asyncHandler(async (req, res) => {
         role: true,
         status: true,
         isActive: true,
+        avatar: true,
         createdAt: true,
         location: true,
         employeeProfile: {

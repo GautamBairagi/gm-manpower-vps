@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
+import { authorizeRoles } from '../../middlewares/role.middleware.js';
 import { prisma } from '../../config/prisma.js';
 import { asyncHandler, ok } from '../../utils/apiResponse.js';
 
@@ -14,7 +15,7 @@ router.get('/', asyncHandler(async (req, res) => {
   return ok(res, org?.settings || {});
 }));
 
-router.put('/', asyncHandler(async (req, res) => {
+router.put('/', authorizeRoles('ADMIN'), asyncHandler(async (req, res) => {
   const existing = await prisma.organization.findUnique({
     where: { id: req.user.organizationId },
     select: { settings: true },

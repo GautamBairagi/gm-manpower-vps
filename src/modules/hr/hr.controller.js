@@ -1,84 +1,32 @@
 import { prisma } from '../../config/prisma.js';
 import { asyncHandler, created, fail, ok } from '../../utils/apiResponse.js';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination.js';
+import { uploadFileToCloud } from '../../utils/cloudStorage.js';
 
 const getOrgId = (req) => req.user?.organizationId;
 
 // Jobs & Applications
-export const getJobs = asyncHandler(async (req, res) => {
-  const { page, limit, skip, search } = parsePagination(req.query);
-  const { status } = req.query;
-  const where = {
-    organizationId: getOrgId(req),
-    ...(status ? { status: String(status) } : {}),
-    ...(search ? { OR: [{ title: { contains: search } }, { department: { contains: search } }, { location: { contains: search } }] } : {}),
-  };
-  const [jobs, total] = await Promise.all([
-    prisma.jobPost.findMany({
-      where,
-      include: { _count: { select: { applications: true } } },
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: limit,
-    }),
-    prisma.jobPost.count({ where }),
-  ]);
-  return ok(res, jobs, { pagination: buildPaginationMeta(total, page, limit) });
-});
+export const getJobs = asyncHandler(async (_req, res) => ok(res, []));
 
-export const getJobById = asyncHandler(async (req, res) => {
-  const job = await prisma.jobPost.findUnique({
-    where: { id: req.params.id },
-    include: { _count: { select: { applications: true } } },
-  });
-  if (!job) return fail(res, 'Job post not found', 404);
-  return ok(res, job);
-});
+export const getJobById = asyncHandler(async (_req, res) => fail(res, 'Jobs module is disabled', 410));
 
-export const createJob = asyncHandler(async (req, res) => {
-  const job = await prisma.jobPost.create({
-    data: { ...req.body, organizationId: getOrgId(req) },
-  });
-  return created(res, job);
-});
+export const createJob = asyncHandler(async (_req, res) => fail(res, 'Jobs module is disabled', 410));
 
-export const updateJob = asyncHandler(async (req, res) => {
-  const job = await prisma.jobPost.update({ where: { id: req.params.id }, data: req.body });
-  return ok(res, job);
-});
+export const updateJob = asyncHandler(async (_req, res) => fail(res, 'Jobs module is disabled', 410));
 
-export const deleteJob = asyncHandler(async (req, res) => {
-  await prisma.jobPost.delete({ where: { id: req.params.id } });
-  return ok(res, { deleted: true });
-});
+export const deleteJob = asyncHandler(async (_req, res) => fail(res, 'Jobs module is disabled', 410));
 
-export const getApplications = asyncHandler(async (req, res) => {
-  const apps = await prisma.jobApplication.findMany({
-    where: { job: { organizationId: getOrgId(req) } },
-    include: { job: true },
-    orderBy: { appliedAt: 'desc' },
-  });
-  return ok(res, apps);
-});
+export const getApplications = asyncHandler(async (_req, res) => ok(res, []));
 
-export const updateApplicationStatus = asyncHandler(async (req, res) => {
-  const app = await prisma.jobApplication.update({
-    where: { id: req.params.id },
-    data: req.body,
-  });
-  return ok(res, app);
-});
+export const updateApplicationStatus = asyncHandler(async (_req, res) => fail(res, 'Recruitment module is disabled', 410));
 
-export const deleteApplication = asyncHandler(async (req, res) => {
-  await prisma.jobApplication.delete({ where: { id: req.params.id } });
-  return ok(res, { deleted: true });
-});
+export const deleteApplication = asyncHandler(async (_req, res) => fail(res, 'Recruitment module is disabled', 410));
 
 // Leaves & Tickets & Exits & Payroll
 export const getAllLeaves = asyncHandler(async (req, res) => {
   const leaves = await prisma.leaveRequest.findMany({
     where: { user: { organizationId: getOrgId(req) } },
-    include: { user: { select: { id: true, email: true, name: true, employeeProfile: true } } },
+    include: { user: { select: { id: true, email: true, name: true, avatar: true, employeeProfile: true } } },
     orderBy: { createdAt: 'desc' },
   });
   return ok(res, leaves);
@@ -94,7 +42,6 @@ export const reviewLeave = asyncHandler(async (req, res) => {
       userId: leave.userId,
       title: `Leave ${leave.status}`,
       message: `Your ${leave.leaveType} leave request was marked ${leave.status}.`,
-      type: 'leave',
     },
   }).catch(() => {});
   return ok(res, leave);
@@ -104,33 +51,43 @@ export const getAllTickets = asyncHandler(async (req, res) => {
   const tickets = await prisma.helpDeskTicket.findMany({
     where: { user: { organizationId: getOrgId(req) } },
     include: {
-      user: { select: { id: true, email: true, name: true, employeeProfile: true } },
-      messages: { orderBy: { createdAt: 'asc' } },
+      user: { select: { id: true, email: true, name: true, role: true, avatar: true, employeeProfile: { include: { department: true } } } },
+      messages: {
+        include: {
+          sender: { select: { id: true, name: true, email: true, role: true, avatar: true, employeeProfile: { select: { fullName: true } } } },
+        },
+        orderBy: { createdAt: 'asc' },
+      },
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: { updatedAt: 'desc' },
   });
   return ok(res, tickets);
 });
 
 export const replyTicket = asyncHandler(async (req, res) => {
+  const senderName = req.user.employeeProfile?.fullName || req.user.name || req.user.email || 'HR';
+  const uploadedAttachment = req.file ? await uploadFileToCloud(req.file, 'tickets') : null;
   const msg = await prisma.ticketMessage.create({
     data: {
       ticketId: req.params.id,
       senderId: req.user.id,
-      senderName: req.user.name,
+      senderName,
       senderRole: req.user.role,
-      text: req.body.text,
-      attachment: req.body.attachment || null,
+      text: req.body?.text || (uploadedAttachment ? 'Sent an attachment' : ''),
+      attachment: uploadedAttachment || req.body?.attachment || req.body?.attachmentUrl || null,
     },
   });
+  await prisma.helpDeskTicket.update({
+    where: { id: req.params.id },
+    data: { updatedAt: new Date() },
+  }).catch(() => {});
   const ticket = await prisma.helpDeskTicket.findUnique({ where: { id: req.params.id }, select: { userId: true, subject: true } });
   if (ticket && ticket.userId !== req.user.id) {
     await prisma.notification.create({
       data: {
         userId: ticket.userId,
         title: 'Help Desk Reply',
-        message: `${req.user.name} replied on ticket "${ticket.subject}".`,
-        type: 'ticket',
+        message: `${senderName} replied on ticket "${ticket.subject}".`,
       },
     }).catch(() => {});
   }
@@ -200,11 +157,4 @@ export const deleteExit = asyncHandler(async (req, res) => {
   return ok(res, { deleted: true });
 });
 
-export const getPayrollSnapshots = asyncHandler(async (req, res) => {
-  const snapshots = await prisma.payrollSnapshot.findMany({
-    where: { employee: { user: { organizationId: getOrgId(req) } } },
-    include: { employee: true },
-    orderBy: [{ year: 'desc' }, { month: 'desc' }],
-  });
-  return ok(res, snapshots);
-});
+export const getPayrollSnapshots = asyncHandler(async (_req, res) => ok(res, []));

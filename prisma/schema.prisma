@@ -20,8 +20,6 @@ enum OrgStatus {
   SUSPENDED
 }
 
-
-
 model Organization {
   id               String             @id @default(cuid())
   name             String
@@ -29,6 +27,7 @@ model Organization {
   companySize      String?
   country          String?
   logoUrl          String?            @db.Text
+  logoPublicId     String?
   status           OrgStatus          @default(ACTIVE)
   plan             String             @default("Enterprise")
   setupComplete    Boolean            @default(false)
@@ -64,6 +63,7 @@ model User {
   isActive          Boolean            @default(true)
   status            String             @default("Active")
   avatar            String?            @db.Text
+  avatarPublicId    String?
   organizationId    String?
   organization      Organization?      @relation(fields: [organizationId], references: [id])
   locationId        String?
@@ -208,6 +208,7 @@ model AttendanceLog {
   geofenceStatus         String?
   geofenceDistanceMeters Int?
   photoProof             String?   @db.LongText
+  photoPublicId          String?
   notes                  String?   @db.Text
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
@@ -226,6 +227,7 @@ model LeaveRequest {
   endDate      DateTime
   totalDays    Float
   reason       String?  @db.Text
+  attachment   String?  @db.Text
   status       String   @default("PENDING")
   reviewerNote String?  @db.Text
   createdAt    DateTime @default(now())
@@ -298,7 +300,7 @@ model PerformanceReview {
   text       String          @db.Text
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt
-    @@map("performancereview")
+  @@map("performancereview")
 }
 
 model HelpDeskTicket {
@@ -327,8 +329,6 @@ model TicketMessage {
   attachment String?        @db.Text
   createdAt  DateTime       @default(now())
   @@map("ticketmessage")
-
-
 }
 
 model Policy {
@@ -350,7 +350,6 @@ model Policy {
   @@map("policy")
 }
 
-
 model RoleDefinition {
   id             String       @id @default(cuid())
   organizationId String
@@ -364,9 +363,6 @@ model RoleDefinition {
   updatedAt      DateTime     @updatedAt
   @@map("roledefinition")
 }
-
-
-
 
 model Resignation {
   id              String    @id @default(cuid())
@@ -393,8 +389,6 @@ model IncrementRequest {
   updatedAt       DateTime @updatedAt
   @@map("incrementrequest")
 }
-
-
 
 model ApprovalWorkflow {
   id             String       @id @default(cuid())
@@ -450,7 +444,6 @@ model BackupRecord {
   @@map("backuprecord")
 }
 
-
 model OnboardingItem {
   id             String       @id @default(cuid())
   organizationId String
@@ -486,7 +479,6 @@ model Announcement {
   @@map("announcement")
 }
 
-
 model PolicyAcknowledgement {
   id             String   @id @default(cuid())
   policyId       String
@@ -513,7 +505,6 @@ model Integration {
   @@index([organizationId])
   @@map("integration")
 }
-
 
 model DemoRequest {
   id          String   @id @default(cuid())
@@ -551,4 +542,3 @@ model PasswordResetToken {
   @@index([userId])
   @@map("passwordresettoken")
 }
-

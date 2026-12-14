@@ -4,6 +4,15 @@ import { serializeAttendance, serializeEmployeeProfile } from '../../utils/seria
 
 const getOrgId = (req) => req.user?.organizationId;
 
+const managerProfileWhere = (req) => {
+  const role = String(req.user?.role || '').toUpperCase();
+  const myProfileId = req.user?.employeeProfile?.id;
+  if (role === 'MANAGER' && myProfileId) {
+    return { OR: [{ managerId: myProfileId }, { managerId: null }] };
+  }
+  return {};
+};
+
 const formatLocalDate = (d = new Date()) =>
   new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Manila',
@@ -37,22 +46,23 @@ export const getDashboard = asyncHandler(async (req, res) => {
   });
   const allDateStrs = [...thisWeekDays, ...prevWeekDays].map((d) => d.dateStr);
 
+  const profileFilter = managerProfileWhere(req);
   const [teamSize, presentTodayLogs, pendingLeaveApprovals, openTasks, recentLogs] = await Promise.all([
-    prisma.employeeProfile.count({ where: { user: { organizationId, role: { not: 'ADMIN' } } } }),
+    prisma.employeeProfile.count({ where: { user: { organizationId, role: { not: 'ADMIN' } }, ...profileFilter } }),
     prisma.attendanceLog.findMany({
-      where: { user: { organizationId, role: { not: 'ADMIN' }, employeeProfile: { isNot: null } }, date: todayStr },
+      where: { user: { organizationId, role: { not: 'ADMIN' }, employeeProfile: { is: { ...profileFilter } } }, date: todayStr },
       distinct: ['userId'],
       select: { userId: true },
     }),
-    prisma.leaveRequest.count({ where: { user: { organizationId, role: { not: 'ADMIN' } }, status: 'PENDING' } }),
+    prisma.leaveRequest.count({ where: { user: { organizationId, role: { not: 'ADMIN' }, ...(Object.keys(profileFilter).length ? { employeeProfile: { is: profileFilter } } : {}) }, status: 'PENDING' } }),
     prisma.task.count({
       where: {
         status: { not: 'Completed' },
-        assignee: { user: { organizationId, role: { not: 'ADMIN' } } },
+        assignee: { user: { organizationId, role: { not: 'ADMIN' } }, ...profileFilter },
       },
     }),
     prisma.attendanceLog.findMany({
-      where: { user: { organizationId, role: { not: 'ADMIN' }, employeeProfile: { isNot: null } }, date: { in: allDateStrs } },
+      where: { user: { organizationId, role: { not: 'ADMIN' }, employeeProfile: { is: { ...profileFilter } } }, date: { in: allDateStrs } },
       select: { date: true, userId: true },
     }),
   ]);
@@ -80,26 +90,40 @@ export const getDashboard = asyncHandler(async (req, res) => {
 });
 
 export const getTeam = asyncHandler(async (req, res) => {
+  const profileFilter = managerProfileWhere(req);
   const team = await prisma.employeeProfile.findMany({
-    where: { user: { organizationId: getOrgId(req) } },
-    include: { department: true, location: true, user: { select: { id: true, email: true, role: true, isActive: true } } },
+    where: { user: { organizationId: getOrgId(req) }, ...profileFilter },
+    include: { department: true, location: true, user: { select: { id: true, name: true, email: true, role: true, isActive: true, avatar: true } } },
   });
   return ok(res, team.map(serializeEmployeeProfile));
 });
 
 export const getTeamAttendance = asyncHandler(async (req, res) => {
+  const profileFilter = managerProfileWhere(req);
   const logs = await prisma.attendanceLog.findMany({
-    where: { user: { organizationId: getOrgId(req) } },
-    include: { user: { select: { id: true, name: true, email: true, employeeProfile: true } }, location: true },
+    where: {
+      user: {
+        organizationId: getOrgId(req),
+        role: 'EMPLOYEE',
+        ...(Object.keys(profileFilter).length ? { employeeProfile: { is: profileFilter } } : {}),
+      },
+    },
+    include: { user: { select: { id: true, name: true, email: true, avatar: true, employeeProfile: true } }, location: true },
     orderBy: { clockIn: 'desc' },
   });
   return ok(res, logs.map(serializeAttendance));
 });
 
 export const getTeamLeaves = asyncHandler(async (req, res) => {
+  const profileFilter = managerProfileWhere(req);
   const leaves = await prisma.leaveRequest.findMany({
-    where: { user: { organizationId: getOrgId(req) } },
-    include: { user: { select: { id: true, email: true, name: true, employeeProfile: true } } },
+    where: {
+      user: {
+        organizationId: getOrgId(req),
+        ...(Object.keys(profileFilter).length ? { employeeProfile: { is: profileFilter } } : {}),
+      },
+    },
+    include: { user: { select: { id: true, email: true, name: true, avatar: true, employeeProfile: true } } },
     orderBy: { createdAt: 'desc' },
   });
   return ok(res, leaves);
@@ -115,7 +139,6 @@ export const reviewLeave = asyncHandler(async (req, res) => {
       userId: leave.userId,
       title: `Leave ${leave.status}`,
       message: `Your ${leave.leaveType} leave request was marked ${leave.status}.`,
-      type: 'leave',
     },
   }).catch(() => {});
   return ok(res, leave);
@@ -123,10 +146,11 @@ export const reviewLeave = asyncHandler(async (req, res) => {
 
 export const getTeamTasks = asyncHandler(async (req, res) => {
   const organizationId = getOrgId(req);
+  const profileFilter = managerProfileWhere(req);
   const tasks = await prisma.task.findMany({
     where: {
       OR: [
-        { assignee: { user: { organizationId } } },
+        { assignee: { user: { organizationId }, ...profileFilter } },
         { assigneeId: null },
       ],
     },
@@ -169,7 +193,6 @@ export const assignTask = asyncHandler(async (req, res) => {
         userId: task.assignee.userId,
         title: 'New Task Assigned',
         message: `Task "${task.title}" (${task.priority}) has been assigned to you.`,
-        type: 'task',
       },
     }).catch(() => {});
   }
@@ -206,14 +229,16 @@ export const reviewReimbursement = asyncHandler(async (_req, res) => ok(res, nul
 
 export const getTeamReviews = asyncHandler(async (req, res) => {
   const organizationId = getOrgId(req);
+  const profileFilter = managerProfileWhere(req);
   const reviews = await prisma.performanceReview.findMany({
-    where: { employee: { user: { organizationId } } },
+    where: { employee: { user: { organizationId }, ...profileFilter } },
     include: {
       employee: {
         select: {
           id: true,
           fullName: true,
-          user: { select: { id: true, role: true } },
+          designation: true,
+          user: { select: { id: true, role: true, avatar: true } },
         },
       },
     },
@@ -244,7 +269,8 @@ export const createTeamReview = asyncHandler(async (req, res) => {
         select: {
           id: true,
           fullName: true,
-          user: { select: { id: true, role: true } },
+          designation: true,
+          user: { select: { id: true, role: true, avatar: true } },
         },
       },
     },
@@ -267,7 +293,8 @@ export const updateTeamReview = asyncHandler(async (req, res) => {
         select: {
           id: true,
           fullName: true,
-          user: { select: { id: true, role: true } },
+          designation: true,
+          user: { select: { id: true, role: true, avatar: true } },
         },
       },
     },

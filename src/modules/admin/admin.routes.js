@@ -79,9 +79,10 @@ router.use(authenticate);
 const adminOnly = authorizeRoles('ADMIN');
 const hrAndAdmin = authorizeRoles('ADMIN', 'HR');
 const staffRead = authorizeRoles('ADMIN', 'HR', 'MANAGER');
+const userReadAccess = authorizeRolesOrPerm(['ADMIN', 'HR', 'MANAGER'], 'employeeManagement');
 const orgSettingsAccess = authorizeRolesOrPerm(['ADMIN'], 'adminSettings');
 const employeeMgmtAccess = authorizeRolesOrPerm(['ADMIN', 'HR'], 'employeeManagement');
-const attendanceMgmtAccess = authorizeRolesOrPerm(['ADMIN'], 'attendanceManagement');
+const attendanceMgmtAccess = authorizeRolesOrPerm(['ADMIN', 'HR', 'MANAGER'], 'attendanceManagement');
 const reportsAccess = authorizeRolesOrPerm(['ADMIN', 'HR'], 'reportingAccess');
 
 router.get('/stats', adminOnly, getDashboardStats);
@@ -100,8 +101,8 @@ router.post('/locations', adminOnly, validateBody(locationSchema), createLocatio
 router.patch('/locations/:id', adminOnly, updateLocation);
 router.delete('/locations/:id', adminOnly, deleteLocation);
 
-router.get('/users', staffRead, getAllUsers);
-router.get('/users/:id', staffRead, getUserById);
+router.get('/users', userReadAccess, getAllUsers);
+router.get('/users/:id', userReadAccess, getUserById);
 router.post('/users', employeeMgmtAccess, createUser);
 router.patch('/users/:id', authorizeRolesOrPerm(['ADMIN'], 'employeeManagement'), updateUser);
 router.post('/users/:id/toggle-active', employeeMgmtAccess, toggleUserActive);
@@ -134,7 +135,7 @@ router.post('/roles/:id/duplicate', adminOnly, duplicateRole);
 router.patch('/roles/:id', adminOnly, updateRole);
 router.delete('/roles/:id', adminOnly, deleteRole);
 
-router.get('/attendance', attendanceMgmtAccess, getAllAttendance);
+router.get('/attendance', staffRead, getAllAttendance);
 router.post('/attendance', attendanceMgmtAccess, createManualAttendance);
 router.patch('/attendance/:id', attendanceMgmtAccess, updateAttendance);
 router.delete('/attendance/:id', attendanceMgmtAccess, deleteAttendance);
@@ -160,6 +161,6 @@ router.post('/integrations', adminOnly, createIntegration);
 router.patch('/integrations/:id', adminOnly, updateIntegration);
 router.delete('/integrations/:id', adminOnly, deleteIntegration);
 
-router.get('/reports/data', reportsAccess, getReportSummary);
+router.get('/reports/data', staffRead, getReportSummary);
 
 export default router;

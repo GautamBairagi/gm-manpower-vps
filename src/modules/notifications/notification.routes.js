@@ -16,7 +16,10 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id/read', asyncHandler(async (req, res) => {
-  await prisma.notification.update({ where: { id: req.params.id }, data: { isRead: true } });
+  await prisma.notification.updateMany({
+    where: { id: req.params.id, OR: [{ userId: req.user.id }, { userId: null }] },
+    data: { isRead: true },
+  });
   return ok(res, { read: true });
 }));
 
@@ -29,7 +32,9 @@ router.post('/read-all', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  await prisma.notification.delete({ where: { id: req.params.id } });
+  await prisma.notification.deleteMany({
+    where: { id: req.params.id, OR: [{ userId: req.user.id }, { userId: null }] },
+  });
   return ok(res, { deleted: true });
 }));
 

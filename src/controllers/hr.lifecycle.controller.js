@@ -7,69 +7,22 @@ import { runPayrollForOrganization } from '../services/payroll.service.js';
 const getOrgId = (req) => req.user?.organizationId || 'org-1';
 
 // Interviews
-export const getInterviews = asyncHandler(async (req, res) => {
-  const items = await Models.Interview.findMany({
-    where: { organizationId: getOrgId(req) },
-    orderBy: { scheduledAt: 'asc' },
-  });
-  return ok(res, items);
-});
+export const getInterviews = asyncHandler(async (_req, res) => ok(res, []));
 
-export const scheduleInterview = asyncHandler(async (req, res) => {
-  const item = await Models.Interview.create({
-    data: {
-      ...req.body,
-      scheduledAt: new Date(req.body.scheduledAt || Date.now()),
-      organizationId: getOrgId(req),
-    },
-  });
-  return created(res, item);
-});
+export const scheduleInterview = asyncHandler(async (_req, res) => fail(res, 'Interviews module is disabled', 410));
 
-export const updateInterview = asyncHandler(async (req, res) => {
-  const data = { ...req.body };
-  if (data.scheduledAt) data.scheduledAt = new Date(data.scheduledAt);
-  const item = await Models.Interview.update({ where: { id: req.params.id }, data });
-  return ok(res, item);
-});
+export const updateInterview = asyncHandler(async (_req, res) => fail(res, 'Interviews module is disabled', 410));
 
-export const deleteInterview = asyncHandler(async (req, res) => {
-  await Models.Interview.delete({ where: { id: req.params.id } });
-  return ok(res, { deleted: true });
-});
+export const deleteInterview = asyncHandler(async (_req, res) => fail(res, 'Interviews module is disabled', 410));
 
 // Offers
-export const getOffers = asyncHandler(async (req, res) => {
-  const items = await Models.OfferLetter.findMany({
-    where: { organizationId: getOrgId(req) },
-    orderBy: { createdAt: 'desc' },
-  });
-  return ok(res, items);
-});
+export const getOffers = asyncHandler(async (_req, res) => ok(res, []));
 
-export const createOffer = asyncHandler(async (req, res) => {
-  const item = await Models.OfferLetter.create({
-    data: {
-      ...req.body,
-      salary: Number(req.body.salary) || 0,
-      joiningDate: req.body.joiningDate ? new Date(req.body.joiningDate) : null,
-      organizationId: getOrgId(req),
-    },
-  });
-  return created(res, item);
-});
+export const createOffer = asyncHandler(async (_req, res) => fail(res, 'Offers module is disabled', 410));
 
-export const updateOffer = asyncHandler(async (req, res) => {
-  const data = { ...req.body };
-  if (data.joiningDate) data.joiningDate = new Date(data.joiningDate);
-  const item = await Models.OfferLetter.update({ where: { id: req.params.id }, data });
-  return ok(res, item);
-});
+export const updateOffer = asyncHandler(async (_req, res) => fail(res, 'Offers module is disabled', 410));
 
-export const deleteOffer = asyncHandler(async (req, res) => {
-  await Models.OfferLetter.delete({ where: { id: req.params.id } });
-  return ok(res, { deleted: true });
-});
+export const deleteOffer = asyncHandler(async (_req, res) => fail(res, 'Offers module is disabled', 410));
 
 // Onboarding
 export const getOnboarding = asyncHandler(async (req, res) => {
@@ -133,7 +86,6 @@ export const promoteOnboarding = asyncHandler(async (req, res) => {
   if (trimmedPassword && trimmedPassword.length < 6) {
     return fail(res, 'Password must be at least 6 characters', 400);
   }
-  const plainPassword = trimmedPassword || 'Password@123';
   const rawName = String(item.name || 'Employee').trim();
   const slug = rawName.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'employee';
   const empId = String(employeeId || `EMP-${Date.now().toString().slice(-5)}`).trim();
@@ -181,7 +133,10 @@ export const promoteOnboarding = asyncHandler(async (req, res) => {
 
   let user;
   if (!existingUser) {
-    const passwordHash = await bcrypt.hash(plainPassword, 10);
+    if (!trimmedPassword) {
+      return fail(res, 'Employee password is required (min 6 characters)', 400);
+    }
+    const passwordHash = await bcrypt.hash(trimmedPassword, 10);
     user = await prisma.user.create({
       data: {
         email: normalizedEmail,
@@ -191,7 +146,7 @@ export const promoteOnboarding = asyncHandler(async (req, res) => {
         status: 'Active',
         organizationId,
         locationId: resolvedLocId,
-        customFields: { visiblePassword: plainPassword },
+        customFields: { visiblePassword: trimmedPassword },
         employeeProfile: {
           create: {
             employeeId: empId,
@@ -243,8 +198,8 @@ export const promoteOnboarding = asyncHandler(async (req, res) => {
         status: 'Active',
         isActive: true,
         ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
-        ...(trimmedPassword || !existingCf.visiblePassword
-          ? { customFields: { ...existingCf, visiblePassword: trimmedPassword || existingCf.visiblePassword || 'Password@123' } }
+        ...(trimmedPassword
+          ? { customFields: { ...existingCf, visiblePassword: trimmedPassword } }
           : {}),
       },
       include: { employeeProfile: true },
@@ -266,22 +221,9 @@ export const promoteOnboarding = asyncHandler(async (req, res) => {
 });
 
 // Payroll Run & Finalize
-export const runPayrollBatch = asyncHandler(async (req, res) => {
-  const snapshots = await runPayrollForOrganization({
-    organizationId: getOrgId(req),
-    month: req.body?.month,
-    year: req.body?.year,
-  });
-  return created(res, snapshots);
-});
+export const runPayrollBatch = asyncHandler(async (_req, res) => fail(res, 'Payroll module is disabled', 410));
 
-export const finalizePayroll = asyncHandler(async (req, res) => {
-  const snap = await Models.PayrollSnapshot.update({
-    where: { id: req.params.id },
-    data: { status: 'Paid' },
-  });
-  return ok(res, snap);
-});
+export const finalizePayroll = asyncHandler(async (_req, res) => fail(res, 'Payroll module is disabled', 410));
 
 // Increment Requests
 export const getIncrementRequests = asyncHandler(async (req, res) => {
@@ -299,4 +241,91 @@ export const reviewIncrementRequest = asyncHandler(async (req, res) => {
     data: { status: req.body.status },
   });
   return ok(res, item);
+});
+
+export const remindOnboardingManager = asyncHandler(async (req, res) => {
+  const organizationId = getOrgId(req);
+  const item = await Models.OnboardingItem.findFirst({ where: { id: req.params.id, organizationId } });
+  if (!item) return fail(res, 'Onboarding record not found', 404);
+
+  if (item.manager) {
+    const managerUser = await prisma.user.findFirst({
+      where: {
+        organizationId,
+        OR: [
+          { name: item.manager },
+          { employeeProfile: { is: { fullName: item.manager } } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (managerUser?.id) {
+      await prisma.notification.create({
+        data: {
+          userId: managerUser.id,
+          title: 'Onboarding Reminder',
+          message: `Reminder: Please complete onboarding readiness for ${item.name}.`,
+        },
+      }).catch(() => {});
+    }
+  }
+  return ok(res, { reminded: true });
+});
+
+export const confirmProbation = asyncHandler(async (req, res) => {
+  const organizationId = getOrgId(req);
+  const targetId = String(req.params.id);
+  const user = await prisma.user.findFirst({
+    where: {
+      organizationId,
+      OR: [{ id: targetId }, { employeeProfile: { is: { id: targetId } } }],
+    },
+    include: { employeeProfile: true },
+  });
+  if (!user) return fail(res, 'Employee not found', 404);
+
+  const existingCf = user.customFields && typeof user.customFields === 'object' ? user.customFields : {};
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      customFields: {
+        ...existingCf,
+        probationStatus: 'CONFIRMED',
+        probationConfirmedAt: new Date().toISOString(),
+      },
+    },
+  });
+  if (user.employeeProfile?.id) {
+    await prisma.employeeProfile.update({
+      where: { id: user.employeeProfile.id },
+      data: { employmentType: 'Full-time' },
+    });
+  }
+  return ok(res, { confirmed: true });
+});
+
+export const extendProbation = asyncHandler(async (req, res) => {
+  const organizationId = getOrgId(req);
+  const targetId = String(req.params.id);
+  const months = Math.max(1, Number(req.body?.months) || 1);
+  const user = await prisma.user.findFirst({
+    where: {
+      organizationId,
+      OR: [{ id: targetId }, { employeeProfile: { is: { id: targetId } } }],
+    },
+  });
+  if (!user) return fail(res, 'Employee not found', 404);
+
+  const existingCf = user.customFields && typeof user.customFields === 'object' ? user.customFields : {};
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      customFields: {
+        ...existingCf,
+        probationStatus: 'EXTENDED',
+        probationExtendedMonths: (Number(existingCf.probationExtendedMonths) || 0) + months,
+      },
+    },
+  });
+  return ok(res, { extended: true, months });
 });

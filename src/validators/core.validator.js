@@ -31,4 +31,12 @@ export const leaveRequestSchema = z.object({
   endDate: z.string().min(1),
   totalDays: z.number().positive().optional(),
   reason: z.string().optional().nullable(),
+  attachment: z.union([
+    z.string(),
+    z.object({
+      url: z.string().optional().nullable(),
+      name: z.string().optional().nullable(),
+      size: z.string().optional().nullable(),
+    }),
+  ]).optional().nullable(),
 });

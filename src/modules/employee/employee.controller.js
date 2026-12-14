@@ -4,7 +4,8 @@ import { prisma } from '../../config/prisma.js';
 import { env } from '../../config/env.js';
 import { asyncHandler, created, fail, ok } from '../../utils/apiResponse.js';
 import { evaluateGeofence } from '../../utils/geofence.js';
-import { saveBase64Image } from '../../utils/saveBase64Image.js';
+import { resolveImageAsset } from '../../utils/saveBase64Image.js';
+import { uploadFileToCloud, uploadImageFileToCloud } from '../../utils/cloudStorage.js';
 import { serializeAttendance, serializeUser } from '../../utils/serializers.js';
 
 export const getDashboard = asyncHandler(async (req, res) => {
@@ -128,6 +129,7 @@ export const updateProfile = asyncHandler(async (req, res) => {
   const nextEmail = req.body.email !== undefined ? String(req.body.email).trim().toLowerCase() : undefined;
   const nextPhone = req.body.phone;
   const nextAvatar = req.body.avatar !== undefined ? req.body.avatar : req.body.avatarUrl;
+  const nextAvatarPublicId = req.body.avatarPublicId !== undefined ? req.body.avatarPublicId : req.body.publicId;
 
   if (nextEmail !== undefined) {
     if (!nextEmail) {
@@ -180,16 +182,48 @@ export const updateProfile = asyncHandler(async (req, res) => {
     }
   }
 
-  const savedAvatar = nextAvatar !== undefined
-    ? await saveBase64Image(nextAvatar, 'avatars', `avatar_${req.user.id.slice(0, 8)}`)
-    : undefined;
+  let avatarUpdateData = {};
+  if (nextAvatar !== undefined) {
+    const isUnchangedExisting =
+      nextAvatar === req.user.avatar && nextAvatarPublicId === undefined && !String(nextAvatar || '').startsWith('data:');
+    if (!isUnchangedExisting) {
+      const resolvedAvatar = await resolveImageAsset(
+        nextAvatar,
+        'avatars',
+        `avatar_${req.user.id.slice(0, 8)}`,
+        nextAvatarPublicId
+      );
+      avatarUpdateData = {
+        avatar: resolvedAvatar.url,
+        avatarPublicId: resolvedAvatar.publicId,
+      };
+    }
+  } else if (nextAvatarPublicId !== undefined) {
+    if (nextAvatarPublicId === null || nextAvatarPublicId === '') {
+      if (req.user.avatar) {
+        return fail(res, 'avatarPublicId cannot be cleared while an avatar URL is still set.', 400);
+      }
+      avatarUpdateData = { avatarPublicId: null };
+    } else {
+      const resolvedAvatar = await resolveImageAsset(
+        req.user.avatar || '',
+        'avatars',
+        `avatar_${req.user.id.slice(0, 8)}`,
+        nextAvatarPublicId
+      );
+      avatarUpdateData = {
+        avatar: resolvedAvatar.url,
+        avatarPublicId: resolvedAvatar.publicId,
+      };
+    }
+  }
 
   const updated = await prisma.user.update({
     where: { id: req.user.id },
     data: {
       ...(nextName ? { name: String(nextName).trim() } : {}),
       ...(nextEmail !== undefined ? { email: nextEmail } : {}),
-      ...(savedAvatar !== undefined ? { avatar: savedAvatar } : {}),
+      ...avatarUpdateData,
       ...(hasCustomFieldUpdates ? { customFields: nextCustomFields } : {}),
       ...(req.user.employeeProfile && (nextName || nextPhone !== undefined)
         ? {
@@ -239,7 +273,7 @@ export const clockIn = asyncHandler(async (req, res) => {
     return fail(res, 'You are already clocked in. Please clock out first.', 400);
   }
 
-  const { locationId, latitude, longitude, gpsAccuracy, mode, photoProof, notes } = req.body;
+  const { locationId, latitude, longitude, gpsAccuracy, mode, photoProof, photoPublicId, notes } = req.body;
   const latNum = latitude !== null && latitude !== undefined && latitude !== '' ? Number(latitude) : NaN;
   const lngNum = longitude !== null && longitude !== undefined && longitude !== '' ? Number(longitude) : NaN;
   if (
@@ -303,11 +337,14 @@ export const clockIn = asyncHandler(async (req, res) => {
     }
   }
 
-  const savedPhotoProof = await saveBase64Image(
-    photoProof,
-    `attendance/${dateStr.slice(0, 7)}`,
-    `att_${req.user.id.slice(0, 8)}`
-  );
+  const photoAsset = req.file
+    ? await uploadImageFileToCloud(req.file, `attendance/${dateStr.slice(0, 7)}`)
+    : await resolveImageAsset(
+        photoProof ?? null,
+        `attendance/${dateStr.slice(0, 7)}`,
+        `att_${req.user.id.slice(0, 8)}`,
+        photoPublicId
+      );
 
   const log = await prisma.attendanceLog.create({
     data: {
@@ -321,7 +358,8 @@ export const clockIn = asyncHandler(async (req, res) => {
       longitude: longitude != null ? Number(longitude) : null,
       geofenceStatus,
       geofenceDistanceMeters,
-      photoProof: savedPhotoProof,
+      photoProof: photoAsset?.url ?? null,
+      photoPublicId: photoAsset?.publicId ?? null,
       notes: notes || null,
     },
     include: { location: true },
@@ -419,6 +457,13 @@ export const getLeaves = asyncHandler(async (req, res) => {
 });
 
 export const requestLeave = asyncHandler(async (req, res) => {
+  const rawAttachment = req.body.attachment;
+  const attachmentUrl = typeof rawAttachment === 'string'
+    ? rawAttachment.trim()
+    : (rawAttachment && typeof rawAttachment === 'object' ? String(rawAttachment.url || '').trim() : '');
+  if (attachmentUrl.startsWith('data:')) {
+    return fail(res, 'Base64 leave attachments cannot be saved directly. Please upload the file first.', 400);
+  }
   const leave = await prisma.leaveRequest.create({
     data: {
       userId: req.user.id,
@@ -427,6 +472,7 @@ export const requestLeave = asyncHandler(async (req, res) => {
       endDate: new Date(req.body.endDate),
       totalDays: Number(req.body.totalDays) || 1,
       reason: req.body.reason,
+      attachment: attachmentUrl || null,
       status: 'PENDING',
     },
   });
@@ -461,14 +507,22 @@ export const getDocuments = asyncHandler(async (req, res) => {
 });
 
 export const uploadDocument = asyncHandler(async (req, res) => {
-  const fileUrl = req.file ? `/uploads/${req.file.filename}` : req.body.fileUrl || req.body.content || '';
+  const candidateUrl = req.file
+    ? await uploadFileToCloud(req.file, 'documents')
+    : (req.body.fileUrl || req.body.url || req.body.content || req.body.fileBase64 || '');
+  if (!candidateUrl) {
+    return fail(res, 'Document file or uploaded URL is required', 400);
+  }
+  if (String(candidateUrl).trim().startsWith('data:')) {
+    return fail(res, 'Base64 documents cannot be saved directly. Please upload the file.', 400);
+  }
   const doc = await prisma.employeeDocument.create({
     data: {
       userId: req.user.id,
       name: req.body.name || req.file?.originalname || 'Document',
       category: req.body.category || 'Other',
       size: req.body.size || (req.file ? `${Math.round(req.file.size / 1024)} KB` : null),
-      fileUrl,
+      fileUrl: String(candidateUrl).trim(),
       uploadedBy: req.user.name,
     },
   });
@@ -627,7 +681,6 @@ export const requestReview = asyncHandler(async (req, res) => {
         userId: r.id,
         title: 'Performance Review Requested',
         message: `${req.user.name} requested a performance review: ${message}`,
-        type: 'performance',
       })),
     });
   }
@@ -639,34 +692,100 @@ export const requestReview = asyncHandler(async (req, res) => {
 export const getTickets = asyncHandler(async (req, res) => {
   const tickets = await prisma.helpDeskTicket.findMany({
     where: { userId: req.user.id },
-    include: { messages: { orderBy: { createdAt: 'asc' } } },
-    orderBy: { createdAt: 'desc' },
+    include: {
+      messages: {
+        include: {
+          sender: { select: { id: true, name: true, email: true, role: true, avatar: true, employeeProfile: { select: { fullName: true } } } },
+        },
+        orderBy: { createdAt: 'asc' },
+      },
+    },
+    orderBy: { updatedAt: 'desc' },
   });
   return ok(res, tickets);
 });
 
 export const createTicket = asyncHandler(async (req, res) => {
+  let targetUserId = req.user.id;
+  const senderRole = String(req.user.role || '').toUpperCase();
+  const rawRecipient = req.body.to || req.body.recipientId || req.body.targetUserId || req.body.userId;
+
+  if (['HR', 'ADMIN', 'MANAGER'].includes(senderRole) && rawRecipient) {
+    const recipientStr = String(rawRecipient).trim();
+    const orgFilter = req.user.organizationId ? { organizationId: req.user.organizationId } : {};
+    const recipientUser = await prisma.user.findFirst({
+      where: {
+        ...orgFilter,
+        OR: [
+          { id: recipientStr },
+          { employeeProfile: { is: { id: recipientStr } } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (recipientUser?.id) {
+      targetUserId = recipientUser.id;
+    }
+  }
+
+  const initialText = String(req.body.message || req.body.description || req.body.text || '').trim();
+  const initialAttachment = req.body.attachmentBase64 || req.body.attachment || null;
+  const senderName = req.user.employeeProfile?.fullName || req.user.name || req.user.email || 'Support';
+
   const ticket = await prisma.helpDeskTicket.create({
     data: {
-      userId: req.user.id,
+      userId: targetUserId,
       subject: req.body.subject,
       category: req.body.category || 'General',
       priority: req.body.priority || 'Medium',
+      status: 'OPEN',
+      ...(initialText
+        ? {
+            messages: {
+              create: {
+                senderId: req.user.id,
+                senderName,
+                senderRole: req.user.role,
+                text: initialText,
+                attachment: initialAttachment,
+              },
+            },
+          }
+        : {}),
     },
+    include: { messages: { orderBy: { createdAt: 'asc' } } },
   });
+
+  if (targetUserId !== req.user.id) {
+    await prisma.notification.create({
+      data: {
+        userId: targetUserId,
+        title: 'New Message from HR',
+        message: `${senderName} sent you a message: "${ticket.subject}".`,
+      },
+    }).catch(() => {});
+  }
+
   return created(res, ticket);
 });
 
 export const replyTicket = asyncHandler(async (req, res) => {
+  const senderName = req.user.employeeProfile?.fullName || req.user.name || req.user.email || 'Employee';
+  const uploadedAttachment = req.file ? await uploadFileToCloud(req.file, 'tickets') : null;
   const msg = await prisma.ticketMessage.create({
     data: {
       ticketId: req.params.id,
       senderId: req.user.id,
-      senderName: req.user.name,
+      senderName,
       senderRole: req.user.role,
-      text: req.body.text,
+      text: req.body?.text || (uploadedAttachment ? 'Sent an attachment' : ''),
+      attachment: uploadedAttachment || req.body?.attachment || req.body?.attachmentUrl || null,
     },
   });
+  await prisma.helpDeskTicket.update({
+    where: { id: req.params.id },
+    data: { updatedAt: new Date() },
+  }).catch(() => {});
   return created(res, msg);
 });
 
@@ -794,6 +913,9 @@ export const downloadDocument = asyncHandler(async (req, res) => {
     return fail(res, 'You do not have permission to download this document', 403);
   }
 
+  if (doc.fileUrl && (doc.fileUrl.startsWith('http://') || doc.fileUrl.startsWith('https://'))) {
+    return res.redirect(doc.fileUrl);
+  }
   if (doc.fileUrl && doc.fileUrl.startsWith('/uploads/')) {
     const filePath = path.resolve(process.cwd(), env.uploadDir, path.basename(doc.fileUrl));
     if (fs.existsSync(filePath)) {
