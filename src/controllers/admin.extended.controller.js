@@ -1,5 +1,6 @@
 import { Models } from '../models/index.js';
 import { asyncHandler, created, fail, ok } from '../utils/apiResponse.js';
+import { deleteStoredAsset } from '../utils/cloudStorage.js';
 
 const getOrgId = (req) => req.user?.organizationId || 'org-1';
 
@@ -107,7 +108,16 @@ export const updateAttendance = asyncHandler(async (req, res) => {
 });
 
 export const deleteAttendance = asyncHandler(async (req, res) => {
-  await Models.AttendanceLog.delete({ where: { id: req.params.id } });
+  const existing = await Models.AttendanceLog.findUnique({
+    where: { id: req.params.id },
+    select: { id: true, photoProof: true },
+  });
+  if (existing) {
+    await Models.AttendanceLog.delete({ where: { id: existing.id } });
+    if (existing.photoProof) {
+      await deleteStoredAsset(existing.photoProof);
+    }
+  }
   return ok(res, { deleted: true });
 });
 

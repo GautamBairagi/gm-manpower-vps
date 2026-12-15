@@ -5,7 +5,8 @@ import { env } from '../../config/env.js';
 import { asyncHandler, created, fail, ok } from '../../utils/apiResponse.js';
 import { evaluateGeofence } from '../../utils/geofence.js';
 import { resolveImageAsset } from '../../utils/saveBase64Image.js';
-import { uploadFileToCloud, uploadImageFileToCloud } from '../../utils/cloudStorage.js';
+import { deleteStoredAsset, uploadFileToCloud, uploadImageFileToCloud } from '../../utils/cloudStorage.js';
+import { resolveSafeLocalPath } from '../../utils/localStorage.js';
 import { serializeAttendance, serializeUser } from '../../utils/serializers.js';
 
 export const getDashboard = asyncHandler(async (req, res) => {
@@ -238,6 +239,9 @@ export const updateProfile = asyncHandler(async (req, res) => {
     },
     include: { employeeProfile: true, location: true },
   });
+  if (avatarUpdateData.avatar !== undefined && req.user.avatar && req.user.avatar !== avatarUpdateData.avatar) {
+    await deleteStoredAsset(req.user.avatar);
+  }
   return ok(res, serializeUser(updated));
 });
 
@@ -530,7 +534,18 @@ export const uploadDocument = asyncHandler(async (req, res) => {
 });
 
 export const deleteDocument = asyncHandler(async (req, res) => {
-  await prisma.employeeDocument.deleteMany({ where: { id: req.params.id, userId: req.user.id } });
+  const doc = await prisma.employeeDocument.findFirst({
+    where: { id: req.params.id, userId: req.user.id },
+    select: { id: true, fileUrl: true },
+  });
+  if (!doc) return ok(res, { deleted: true });
+  await prisma.employeeDocument.delete({ where: { id: doc.id } });
+  if (doc.fileUrl) {
+    const remainingRefs = await prisma.employeeDocument.count({ where: { fileUrl: doc.fileUrl } });
+    if (remainingRefs === 0) {
+      await deleteStoredAsset(doc.fileUrl);
+    }
+  }
   return ok(res, { deleted: true });
 });
 
@@ -917,9 +932,9 @@ export const downloadDocument = asyncHandler(async (req, res) => {
     return res.redirect(doc.fileUrl);
   }
   if (doc.fileUrl && doc.fileUrl.startsWith('/uploads/')) {
-    const filePath = path.resolve(process.cwd(), env.uploadDir, path.basename(doc.fileUrl));
-    if (fs.existsSync(filePath)) {
-      return res.download(filePath, doc.name);
+    const resolved = resolveSafeLocalPath(doc.fileUrl);
+    if (resolved && fs.existsSync(resolved.filePath)) {
+      return res.download(resolved.filePath, doc.name);
     }
   }
   return ok(res, doc);

@@ -1,11 +1,13 @@
 import { prisma } from '../config/prisma.js';
 import { verifyToken } from '../utils/jwt.js';
 import { fail } from '../utils/apiResponse.js';
+import { extractCookieToken } from '../utils/authCookie.js';
 
 export const authenticate = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    const token = bearerToken || extractCookieToken(req);
 
     if (!token) {
       return fail(res, 'Authentication token required', 401);

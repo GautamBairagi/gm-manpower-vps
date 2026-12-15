@@ -7,6 +7,7 @@ import rateLimit from 'express-rate-limit';
 import { env } from './config/env.js';
 import routes from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
+import { serveProtectedUpload } from './modules/upload/fileServe.middleware.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -42,7 +43,7 @@ app.use(
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
-app.use('/uploads', express.static(path.resolve(process.cwd(), env.uploadDir)));
+app.use('/uploads', serveProtectedUpload);
 app.use('/api', routes);
 
 app.use(notFoundHandler);

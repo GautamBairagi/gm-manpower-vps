@@ -5,8 +5,9 @@ import { buildPaginationMeta, parsePagination } from '../../utils/pagination.js'
 import { recordAuditLog } from '../../utils/auditLogger.js';
 import { serializeAttendance, serializeUser } from '../../utils/serializers.js';
 import { resolveImageAsset } from '../../utils/saveBase64Image.js';
-import { uploadImageFileToCloud } from '../../utils/cloudStorage.js';
+import { deleteStoredAsset, uploadImageFileToCloud } from '../../utils/cloudStorage.js';
 import { signToken } from '../../utils/jwt.js';
+import { setAuthCookie } from '../../utils/authCookie.js';
 
 const getOrgId = (req) => req.user?.organizationId;
 
@@ -655,6 +656,10 @@ export const updateUser = asyncHandler(async (req, res) => {
     include: { location: true, documents: true, employeeProfile: { include: { department: true, location: true, shift: true } } },
   });
 
+  if (avatarUpdateData.avatar !== undefined && existing.avatar && existing.avatar !== avatarUpdateData.avatar) {
+    await deleteStoredAsset(existing.avatar);
+  }
+
   return ok(res, serializeUser(user));
 });
 
@@ -675,7 +680,27 @@ export const deleteUser = asyncHandler(async (req, res) => {
   if (req.params.id === req.user.id) {
     return fail(res, 'You cannot delete your own active account', 400);
   }
+  const existing = await prisma.user.findUnique({
+    where: { id: req.params.id },
+    select: {
+      id: true,
+      avatar: true,
+      documents: { select: { fileUrl: true } },
+      attendanceLogs: { select: { photoProof: true } },
+      leaves: { select: { attachment: true } },
+    },
+  });
+  if (!existing) return fail(res, 'User not found', 404);
   await prisma.user.delete({ where: { id: req.params.id } });
+  const assetUrls = [
+    existing.avatar,
+    ...existing.documents.map((d) => d.fileUrl),
+    ...existing.attendanceLogs.map((a) => a.photoProof),
+    ...existing.leaves.map((l) => l.attachment),
+  ].filter(Boolean);
+  for (const url of assetUrls) {
+    await deleteStoredAsset(url);
+  }
   return ok(res, { deleted: true });
 });
 
@@ -945,15 +970,20 @@ export const duplicateRole = asyncHandler(async (req, res) => {
 
 export const uploadOrganizationLogo = asyncHandler(async (req, res) => {
   if (!req.file) return fail(res, 'Logo image file is required', 400);
+  const organizationId = getOrgId(req);
+  const prevOrg = await prisma.organization.findUnique({ where: { id: organizationId }, select: { logoUrl: true } });
   const uploaded = await uploadImageFileToCloud(req.file, 'logos');
   const logoUrl = uploaded.url;
   const logoPublicId = uploaded.publicId;
   await prisma.organization.update({
-    where: { id: getOrgId(req) },
+    where: { id: organizationId },
     data: { logoUrl, logoPublicId },
   });
+  if (prevOrg?.logoUrl && prevOrg.logoUrl !== logoUrl) {
+    await deleteStoredAsset(prevOrg.logoUrl);
+  }
   await recordAuditLog({
-    organizationId: getOrgId(req),
+    organizationId,
     action: 'ORG_LOGO_UPDATED',
     module: 'Organization',
     actor: req.user.name,
@@ -968,10 +998,15 @@ export const uploadOrganizationLogo = asyncHandler(async (req, res) => {
 });
 
 export const deleteOrganizationLogo = asyncHandler(async (req, res) => {
+  const organizationId = getOrgId(req);
+  const prevOrg = await prisma.organization.findUnique({ where: { id: organizationId }, select: { logoUrl: true } });
   await prisma.organization.update({
-    where: { id: getOrgId(req) },
+    where: { id: organizationId },
     data: { logoUrl: null, logoPublicId: null },
   });
+  if (prevOrg?.logoUrl) {
+    await deleteStoredAsset(prevOrg.logoUrl);
+  }
   return ok(res, { deleted: true });
 });
 
@@ -994,5 +1029,6 @@ export const impersonateUser = asyncHandler(async (req, res) => {
     organizationId: target.organizationId,
   });
 
+  setAuthCookie(res, req, token);
   return ok(res, { token, user: serializeUser(target) });
 });

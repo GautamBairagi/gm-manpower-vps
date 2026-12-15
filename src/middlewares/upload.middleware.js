@@ -1,12 +1,17 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import multer from 'multer';
 import { env } from '../config/env.js';
+import { getUploadRoot } from '../utils/localStorage.js';
 
-const uploadRoot = path.resolve(process.cwd(), env.uploadDir);
-if (!fs.existsSync(uploadRoot)) {
-  fs.mkdirSync(uploadRoot, { recursive: true });
-}
+const getStagingDir = () => {
+  const tmpDir = path.resolve(getUploadRoot(), '_tmp');
+  if (!fs.existsSync(tmpDir)) {
+    fs.mkdirSync(tmpDir, { recursive: true });
+  }
+  return tmpDir;
+};
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -16,30 +21,36 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/svg+xml',
   'application/pdf',
   'text/csv',
+  'text/plain',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/zip',
+  'application/x-zip-compressed',
 ]);
 
 const ALLOWED_EXTENSIONS = new Set([
-  '.jpg', '.jpeg', '.png', '.webp', '.pdf', '.csv', '.doc', '.docx', '.xls', '.xlsx',
+  '.jpg', '.jpeg', '.png', '.webp', '.gif', '.pdf', '.csv', '.doc', '.docx', '.xls', '.xlsx',
   '.txt', '.ppt', '.pptx', '.zip', '.svg',
 ]);
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadRoot),
+  destination: (_req, _file, cb) => cb(null, getStagingDir()),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
-    const base = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
-    cb(null, `${Date.now()}_${base}${ext}`);
+    const safeExt = ALLOWED_EXTENSIONS.has(ext) ? ext : '';
+    const rand = crypto.randomBytes(6).toString('hex');
+    cb(null, `${Date.now()}_${rand}${safeExt}`);
   },
 });
 
 const fileFilter = (_req, file, cb) => {
-  const ext = path.extname(file.originalname).toLowerCase();
+  const ext = path.extname(file.originalname || '').toLowerCase();
   if (!ALLOWED_EXTENSIONS.has(ext) && !ALLOWED_MIME_TYPES.has(file.mimetype)) {
-    const err = new Error('Unsupported file type. Allowed: PDF, DOC/DOCX, XLS/XLSX, CSV, PPT/PPTX, TXT, ZIP, JPG, PNG, WEBP, SVG.');
+    const err = new Error('Unsupported file type. Allowed: PDF, DOC/DOCX, XLS/XLSX, CSV, PPT/PPTX, TXT, ZIP, JPG, PNG, WEBP, GIF, SVG.');
     err.statusCode = 400;
     return cb(err, false);
   }

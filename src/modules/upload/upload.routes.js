@@ -13,9 +13,11 @@ router.post('/file', upload.single('file'), async (req, res, next) => {
       return fail(res, 'No file uploaded', 400);
     }
     const folder = req.body?.folder || req.query?.folder || 'uploads';
+    const shortUserId = String(req.user?.id || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12);
+    const ownerPrefix = shortUserId ? `u_${shortUserId}` : '';
 
     if (isImageFile(req.file)) {
-      const uploaded = await uploadImageFileToCloud(req.file, folder);
+      const uploaded = await uploadImageFileToCloud(req.file, folder, ownerPrefix);
       return created(res, {
         url: uploaded.url,
         publicId: uploaded.publicId,
@@ -26,9 +28,11 @@ router.post('/file', upload.single('file'), async (req, res, next) => {
       });
     }
 
-    const url = await uploadFileToCloud(req.file, folder);
+    const url = await uploadFileToCloud(req.file, folder, ownerPrefix);
     return created(res, {
       url,
+      publicId: null,
+      resourceType: 'raw',
       filename: req.file.originalname,
       size: req.file.size,
       mimetype: req.file.mimetype,

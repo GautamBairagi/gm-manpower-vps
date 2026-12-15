@@ -6,17 +6,20 @@ import { asyncHandler, created, fail, ok } from '../../utils/apiResponse.js';
 import { recordAuditLog } from '../../utils/auditLogger.js';
 import { buildRolePermissions, resolveUserPermissions } from '../../utils/permissions.js';
 import { serializeUser } from '../../utils/serializers.js';
+import { clearAuthCookie, extractCookieToken, setAuthCookie } from '../../utils/authCookie.js';
 import { loginUser, registerUser } from './auth.service.js';
 
 export const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
   const result = await loginUser({ email, password });
+  if (result?.token) setAuthCookie(res, req, result.token);
   return ok(res, result);
 });
 
 export const register = asyncHandler(async (req, res) => {
   const { email, password, name, role, organizationId } = req.body;
   const result = await registerUser({ email, password, name, role, organizationId, allowPrivileged: false });
+  if (result?.token) setAuthCookie(res, req, result.token);
   return created(res, result);
 });
 
@@ -28,10 +31,16 @@ export const logout = asyncHandler(async (req, res) => {
     actor: req.user?.name || req.user?.email || 'User',
     details: `User ${req.user?.email} signed out`,
   });
+  clearAuthCookie(res, req);
   return ok(res, { loggedOut: true });
 });
 
 export const getMe = asyncHandler(async (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+  if (bearerToken && extractCookieToken(req) !== bearerToken) {
+    setAuthCookie(res, req, bearerToken);
+  }
   return ok(res, serializeUser(req.user));
 });
 

@@ -2,7 +2,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { v2 as cloudinary } from 'cloudinary';
-import { env, isCloudinaryConfigured } from '../config/env.js';
+import { env, isCloudinaryConfigured, isLocalStorageActive } from '../config/env.js';
+import {
+  cleanSubPath,
+  deleteLocalFile,
+  resolveSafeLocalPath,
+  saveBase64ImageLocally,
+  saveMulterFileLocally,
+} from './localStorage.js';
 
 let configuredSignature = null;
 
@@ -21,15 +28,6 @@ function ensureCloudinaryConfigured() {
   return true;
 }
 
-const cleanSubPath = (subDir = 'uploads') =>
-  String(subDir || 'uploads')
-    .replace(/\\/g, '/')
-    .replace(/^hcm\//i, '')
-    .split('/')
-    .map((p) => p.trim())
-    .filter((p) => p && p !== '.' && p !== '..')
-    .join('/');
-
 const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.svg']);
 
 export function isImageFile(file) {
@@ -46,9 +44,9 @@ function createStorageError(message, statusCode = 503) {
 }
 
 /**
- * Strictly validate an image URL and optional client-supplied public_id.
- * Ensures Cloudinary HTTPS URLs belong to the configured cloud and approved base folder,
- * ensures client-supplied public_id matches the exact URL path, and preserves legacy /uploads/... URLs.
+ * Validate an image URL and optional client-supplied public_id.
+ * Supports VPS local /uploads/... paths and preserves existing https://res.cloudinary.com/... URLs.
+ * Always rejects raw Base64 data: URIs so image blobs are never persisted in MySQL.
  */
 export function validateAndResolveImageAsset(rawUrl, rawPublicId = undefined) {
   if (rawUrl === undefined) return undefined;
@@ -71,6 +69,9 @@ export function validateAndResolveImageAsset(rawUrl, rawPublicId = undefined) {
   }
 
   if (url.startsWith('/uploads/')) {
+    if (!resolveSafeLocalPath(url)) {
+      throw createStorageError('Invalid upload file path.', 400);
+    }
     if (trimmedPublicId) {
       throw createStorageError('Cloudinary publicId cannot be paired with a local /uploads URL.', 400);
     }
@@ -85,11 +86,12 @@ export function validateAndResolveImageAsset(rawUrl, rawPublicId = undefined) {
   }
 
   if (parsed.protocol !== 'https:' || parsed.hostname !== 'res.cloudinary.com') {
-    throw createStorageError('Image URL must be a valid HTTPS Cloudinary URL.', 400);
+    throw createStorageError('Image URL must be a valid local /uploads path or HTTPS Cloudinary URL.', 400);
   }
 
   if (!env.cloudinaryCloudName) {
-    throw createStorageError('Cloudinary image storage is not configured on the server.', 503);
+    // Allow legacy Cloudinary URLs to stay intact if Cloudinary keys are later removed.
+    return { url, publicId: trimmedPublicId };
   }
 
   const expectedPrefix = `/${env.cloudinaryCloudName}/image/upload/`;
@@ -120,9 +122,13 @@ export function validateAndResolveImageAsset(rawUrl, rawPublicId = undefined) {
 }
 
 /**
- * Strictly upload an image file to Cloudinary. Fails clearly if unconfigured or upload fails (no local /uploads fallback).
+ * Store an uploaded image file either on VPS local persistent storage (default) or Cloudinary.
  */
-export async function uploadImageFileToCloud(file, subDir = 'avatars') {
+export async function uploadImageFileToCloud(file, subDir = 'avatars', prefix = '') {
+  if (isLocalStorageActive()) {
+    return saveMulterFileLocally(file, subDir, prefix);
+  }
+
   if (!file || !file.path) {
     throw createStorageError('No image file provided for upload.', 400);
   }
@@ -158,11 +164,8 @@ export async function uploadImageFileToCloud(file, subDir = 'avatars') {
   }
 }
 
-/**
- * Strictly delete an asset from Cloudinary using its public_id and resource_type.
- */
 export async function deleteFromCloud(publicId, resourceType = 'image') {
-  if (!publicId || !ensureCloudinaryConfigured()) return false;
+  if (!publicId || isLocalStorageActive() || !ensureCloudinaryConfigured()) return false;
   try {
     await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
     return true;
@@ -172,41 +175,63 @@ export async function deleteFromCloud(publicId, resourceType = 'image') {
 }
 
 /**
- * Upload a multer-saved file to cloud storage.
- * Images strictly require Cloudinary; non-image document handling remains unchanged until document phase approval.
+ * Delete a locally stored /uploads/... asset safely (never deletes Cloudinary assets).
  */
-export async function uploadFileToCloud(file, subDir = 'documents') {
+export async function deleteStoredAsset(fileUrl) {
+  if (!fileUrl || typeof fileUrl !== 'string') return false;
+  if (!fileUrl.trim().startsWith('/uploads/')) return false;
+  return deleteLocalFile(fileUrl);
+}
+
+/**
+ * Store a multer-uploaded file (document or image) on VPS local storage (default) or Cloudinary.
+ */
+export async function uploadFileToCloud(file, subDir = 'documents', prefix = '') {
   if (!file) return null;
+  if (isLocalStorageActive()) {
+    const stored = await saveMulterFileLocally(file, subDir, prefix);
+    return stored.url;
+  }
+
   if (isImageFile(file)) {
-    const uploaded = await uploadImageFileToCloud(file, subDir);
+    const uploaded = await uploadImageFileToCloud(file, subDir, prefix);
     return uploaded.url;
   }
 
-  const localUrl = `/uploads/${file.filename}`;
-  if (!ensureCloudinaryConfigured() || !file.path) {
-    return localUrl;
+  const localStored = await saveMulterFileLocally(file, subDir, prefix);
+  if (!ensureCloudinaryConfigured()) {
+    return localStored.url;
   }
 
   const safeFolder = cleanSubPath(subDir);
   const targetFolder = safeFolder ? `${env.cloudinaryBaseFolder}/${safeFolder}` : env.cloudinaryBaseFolder;
+  const resolved = resolveSafeLocalPath(localStored.url);
 
   try {
-    const result = await cloudinary.uploader.upload(file.path, {
+    const result = await cloudinary.uploader.upload(resolved.filePath, {
       folder: targetFolder,
       resource_type: 'auto',
       use_filename: true,
       unique_filename: true,
     });
-    return result.secure_url || localUrl;
-  } finally {
-    await fs.promises.unlink(file.path).catch(() => {});
+    if (result?.secure_url) {
+      await deleteLocalFile(localStored.url);
+      return result.secure_url;
+    }
+    return localStored.url;
+  } catch {
+    return localStored.url;
   }
 }
 
 /**
- * Upload a Base64 data:image/... URI strictly to Cloudinary. Fails clearly if Cloudinary is not configured.
+ * Persist a Base64 data:image/... URI as a file on VPS local storage (default) or Cloudinary.
  */
 export async function uploadBase64ToCloud(dataUri, subDir = 'attendance', prefix = 'img') {
+  if (isLocalStorageActive()) {
+    return saveBase64ImageLocally(dataUri, subDir, prefix);
+  }
+
   if (!ensureCloudinaryConfigured()) {
     throw createStorageError('Cloudinary image storage is not configured on the server.', 503);
   }
