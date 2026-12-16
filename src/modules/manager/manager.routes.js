@@ -2,10 +2,12 @@ import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
 import { authorizeRoles, requireUserPermIfSet } from '../../middlewares/role.middleware.js';
 import {
+  addTeamMember,
   assignTask,
   createTeamReview,
   deleteTask,
   deleteTeamReview,
+  getAvailableEmployees,
   getDashboard,
   getReimbursements,
   getTeam,
@@ -25,6 +27,8 @@ router.use(authenticate, authorizeRoles('MANAGER', 'HR', 'ADMIN'));
 
 router.get('/dashboard', getDashboard);
 router.get('/team', getTeam);
+router.post('/team', addTeamMember);
+router.get('/available-employees', getAvailableEmployees);
 router.get('/attendance', getTeamAttendance);
 router.get('/leaves', getTeamLeaves);
 router.patch('/leaves/:id/review', requireUserPermIfSet('leaveApproval'), reviewLeave);

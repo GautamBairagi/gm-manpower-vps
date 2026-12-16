@@ -1,6 +1,6 @@
 # GW Manpower Backend
 
-Node.js + Express + PostgreSQL + Prisma REST API structured to match the `frontend` UI modules.
+Node.js + Express + MySQL + Prisma REST API structured to match the `frontend` UI modules.
 
 ## Setup
 
@@ -12,7 +12,7 @@ Node.js + Express + PostgreSQL + Prisma REST API structured to match the `fronte
    ```bash
    npm install
    ```
-3. Generate Prisma client and push schema to PostgreSQL:
+3. Generate Prisma client and push schema to MySQL:
    ```bash
    npm run prisma:generate
    npm run prisma:push

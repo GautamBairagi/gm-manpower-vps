@@ -1,16 +1,32 @@
 import { prisma } from '../../config/prisma.js';
-import { asyncHandler, created, ok } from '../../utils/apiResponse.js';
+import { asyncHandler, created, fail, ok } from '../../utils/apiResponse.js';
 import { serializeAttendance, serializeEmployeeProfile } from '../../utils/serializers.js';
 
 const getOrgId = (req) => req.user?.organizationId;
 
+const getManagerKeys = (req) =>
+  [req.user?.employeeProfile?.id, req.user?.id].filter(Boolean).map(String);
+
+const isManagerRole = (req) => String(req.user?.role || '').toUpperCase() === 'MANAGER';
+
 const managerProfileWhere = (req) => {
-  const role = String(req.user?.role || '').toUpperCase();
-  const myProfileId = req.user?.employeeProfile?.id;
-  if (role === 'MANAGER' && myProfileId) {
-    return { OR: [{ managerId: myProfileId }, { managerId: null }] };
+  if (!isManagerRole(req)) return {};
+  const managerKeys = getManagerKeys(req);
+  if (managerKeys.length === 0) {
+    return { id: '__no_assigned_team__' };
   }
-  return {};
+  return { managerId: { in: managerKeys } };
+};
+
+const isProfileInManagerScope = (req, profile) => {
+  if (!profile) return false;
+  const orgId = getOrgId(req);
+  if (orgId && profile.user?.organizationId && profile.user.organizationId !== orgId) {
+    return false;
+  }
+  if (!isManagerRole(req)) return true;
+  const managerKeys = getManagerKeys(req);
+  return Boolean(profile.managerId && managerKeys.includes(String(profile.managerId)));
 };
 
 const formatLocalDate = (d = new Date()) =>
@@ -98,6 +114,77 @@ export const getTeam = asyncHandler(async (req, res) => {
   return ok(res, team.map(serializeEmployeeProfile));
 });
 
+export const getAvailableEmployees = asyncHandler(async (req, res) => {
+  const employees = await prisma.employeeProfile.findMany({
+    where: {
+      managerId: null,
+      user: {
+        organizationId: getOrgId(req),
+        role: 'EMPLOYEE',
+        isActive: true,
+      },
+    },
+    include: {
+      department: true,
+      location: true,
+      user: { select: { id: true, name: true, email: true, role: true, isActive: true, avatar: true } },
+    },
+    orderBy: { fullName: 'asc' },
+  });
+  return ok(res, employees.map(serializeEmployeeProfile));
+});
+
+export const addTeamMember = asyncHandler(async (req, res) => {
+  const organizationId = getOrgId(req);
+  const rawId = req.body?.id || req.body?.employeeId || req.body?.userId || '';
+  const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+
+  let target = null;
+  if (rawId) {
+    target = await prisma.employeeProfile.findFirst({
+      where: {
+        OR: [{ id: String(rawId) }, { userId: String(rawId) }],
+        user: { organizationId, role: 'EMPLOYEE' },
+      },
+      include: { user: { select: { id: true, organizationId: true, role: true } } },
+    });
+  }
+  if (!target && rawEmail) {
+    target = await prisma.employeeProfile.findFirst({
+      where: {
+        user: { organizationId, role: 'EMPLOYEE', email: rawEmail },
+      },
+      include: { user: { select: { id: true, organizationId: true, role: true } } },
+    });
+  }
+
+  if (!target) {
+    return fail(res, 'Employee not found in your organization', 404);
+  }
+
+  const managerKeys = getManagerKeys(req);
+  if (isManagerRole(req) && target.managerId && !managerKeys.includes(String(target.managerId))) {
+    return fail(res, 'This employee is already assigned to another manager', 403);
+  }
+
+  const assignedManagerId = req.user?.employeeProfile?.id || req.user?.id || null;
+  const updated = await prisma.employeeProfile.update({
+    where: { id: target.id },
+    data: {
+      managerId: assignedManagerId,
+      ...(req.body?.role && !target.designation ? { designation: String(req.body.role).trim() } : {}),
+      ...(req.body?.joinDate ? { joiningDate: new Date(req.body.joinDate) } : {}),
+    },
+    include: {
+      department: true,
+      location: true,
+      user: { select: { id: true, name: true, email: true, role: true, isActive: true, avatar: true } },
+    },
+  });
+
+  return created(res, serializeEmployeeProfile(updated));
+});
+
 export const getTeamAttendance = asyncHandler(async (req, res) => {
   const profileFilter = managerProfileWhere(req);
   const logs = await prisma.attendanceLog.findMany({
@@ -130,6 +217,27 @@ export const getTeamLeaves = asyncHandler(async (req, res) => {
 });
 
 export const reviewLeave = asyncHandler(async (req, res) => {
+  const existing = await prisma.leaveRequest.findUnique({
+    where: { id: req.params.id },
+    include: {
+      user: {
+        select: {
+          organizationId: true,
+          employeeProfile: { select: { id: true, managerId: true } },
+        },
+      },
+    },
+  });
+  if (!existing) {
+    return fail(res, 'Leave request not found', 404);
+  }
+  const profileWithOrg = existing.user?.employeeProfile
+    ? { ...existing.user.employeeProfile, user: { organizationId: existing.user.organizationId } }
+    : null;
+  if (!isProfileInManagerScope(req, profileWithOrg)) {
+    return fail(res, 'You can only review leave requests for your assigned team', 403);
+  }
+
   const leave = await prisma.leaveRequest.update({
     where: { id: req.params.id },
     data: { status: req.body.status, reviewerNote: req.body.reviewerNote },
@@ -147,13 +255,16 @@ export const reviewLeave = asyncHandler(async (req, res) => {
 export const getTeamTasks = asyncHandler(async (req, res) => {
   const organizationId = getOrgId(req);
   const profileFilter = managerProfileWhere(req);
+  const where = isManagerRole(req)
+    ? { assignee: { user: { organizationId }, ...profileFilter } }
+    : {
+        OR: [
+          { assignee: { user: { organizationId }, ...profileFilter } },
+          { assigneeId: null },
+        ],
+      };
   const tasks = await prisma.task.findMany({
-    where: {
-      OR: [
-        { assignee: { user: { organizationId }, ...profileFilter } },
-        { assigneeId: null },
-      ],
-    },
+    where,
     include: { assignee: true },
     orderBy: { createdAt: 'desc' },
   });
@@ -165,17 +276,28 @@ export const getTeamTasks = asyncHandler(async (req, res) => {
   return ok(res, formatted);
 });
 
-const resolveAssigneeProfileId = async (rawId) => {
+const resolveAssigneeProfile = async (rawId) => {
   if (!rawId) return null;
   const idStr = String(rawId);
-  const byProfile = await prisma.employeeProfile.findUnique({ where: { id: idStr }, select: { id: true } });
-  if (byProfile) return byProfile.id;
-  const byUser = await prisma.employeeProfile.findUnique({ where: { userId: idStr }, select: { id: true } });
-  return byUser?.id || null;
+  const byProfile = await prisma.employeeProfile.findUnique({
+    where: { id: idStr },
+    select: { id: true, managerId: true, user: { select: { organizationId: true } } },
+  });
+  if (byProfile) return byProfile;
+  const byUser = await prisma.employeeProfile.findUnique({
+    where: { userId: idStr },
+    select: { id: true, managerId: true, user: { select: { organizationId: true } } },
+  });
+  return byUser || null;
 };
 
 export const assignTask = asyncHandler(async (req, res) => {
-  const assigneeId = await resolveAssigneeProfileId(req.body.assigneeId || req.body.employeeId || req.body.userId);
+  const rawAssignee = req.body.assigneeId || req.body.employeeId || req.body.userId;
+  const assigneeProfile = await resolveAssigneeProfile(rawAssignee);
+  if (isManagerRole(req) && !isProfileInManagerScope(req, assigneeProfile)) {
+    return fail(res, 'You can only assign tasks to employees in your team', 403);
+  }
+  const assigneeId = assigneeProfile?.id || null;
   const task = await prisma.task.create({
     data: {
       title: req.body.title,
@@ -200,9 +322,32 @@ export const assignTask = asyncHandler(async (req, res) => {
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
+  const existing = await prisma.task.findUnique({
+    where: { id: req.params.id },
+    include: {
+      assignee: {
+        select: { id: true, managerId: true, user: { select: { organizationId: true } } },
+      },
+    },
+  });
+  if (!existing) {
+    return fail(res, 'Task not found', 404);
+  }
+  if (isManagerRole(req) && !isProfileInManagerScope(req, existing.assignee)) {
+    return fail(res, 'You can only update tasks for employees in your team', 403);
+  }
+
   const { title, description, priority, status, dueDate } = req.body;
   const rawAssignee = req.body.assigneeId !== undefined ? req.body.assigneeId : req.body.employeeId;
-  const resolvedAssignee = rawAssignee !== undefined ? await resolveAssigneeProfileId(rawAssignee) : undefined;
+  let resolvedAssignee;
+  if (rawAssignee !== undefined) {
+    const nextAssigneeProfile = await resolveAssigneeProfile(rawAssignee);
+    if (isManagerRole(req) && !isProfileInManagerScope(req, nextAssigneeProfile)) {
+      return fail(res, 'You can only reassign tasks to employees in your team', 403);
+    }
+    resolvedAssignee = nextAssigneeProfile?.id || null;
+  }
+
   const task = await prisma.task.update({
     where: { id: req.params.id },
     data: {
@@ -219,6 +364,20 @@ export const updateTask = asyncHandler(async (req, res) => {
 });
 
 export const deleteTask = asyncHandler(async (req, res) => {
+  const existing = await prisma.task.findUnique({
+    where: { id: req.params.id },
+    include: {
+      assignee: {
+        select: { id: true, managerId: true, user: { select: { organizationId: true } } },
+      },
+    },
+  });
+  if (!existing) {
+    return fail(res, 'Task not found', 404);
+  }
+  if (isManagerRole(req) && !isProfileInManagerScope(req, existing.assignee)) {
+    return fail(res, 'You can only delete tasks for employees in your team', 403);
+  }
   await prisma.task.delete({ where: { id: req.params.id } });
   return ok(res, { deleted: true });
 });
@@ -249,12 +408,12 @@ export const getTeamReviews = asyncHandler(async (req, res) => {
 
 export const createTeamReview = asyncHandler(async (req, res) => {
   const targetId = String(req.body.employeeId || '');
-  let employee = await prisma.employeeProfile.findUnique({ where: { id: targetId }, select: { id: true } });
-  if (!employee && targetId) {
-    employee = await prisma.employeeProfile.findUnique({ where: { userId: targetId }, select: { id: true } });
-  }
+  const employee = await resolveAssigneeProfile(targetId);
   if (!employee) {
     return ok(res, null, 'Employee profile not found');
+  }
+  if (!isProfileInManagerScope(req, employee)) {
+    return fail(res, 'You can only create reviews for employees in your team', 403);
   }
   const review = await prisma.performanceReview.create({
     data: {
@@ -279,6 +438,20 @@ export const createTeamReview = asyncHandler(async (req, res) => {
 });
 
 export const updateTeamReview = asyncHandler(async (req, res) => {
+  const existing = await prisma.performanceReview.findUnique({
+    where: { id: req.params.id },
+    include: {
+      employee: {
+        select: { id: true, managerId: true, user: { select: { organizationId: true } } },
+      },
+    },
+  });
+  if (!existing) {
+    return fail(res, 'Review not found', 404);
+  }
+  if (!isProfileInManagerScope(req, existing.employee)) {
+    return fail(res, 'You can only update reviews for employees in your team', 403);
+  }
   const { period, rating, text, reviewer } = req.body;
   const review = await prisma.performanceReview.update({
     where: { id: req.params.id },
@@ -303,6 +476,20 @@ export const updateTeamReview = asyncHandler(async (req, res) => {
 });
 
 export const deleteTeamReview = asyncHandler(async (req, res) => {
+  const existing = await prisma.performanceReview.findUnique({
+    where: { id: req.params.id },
+    include: {
+      employee: {
+        select: { id: true, managerId: true, user: { select: { organizationId: true } } },
+      },
+    },
+  });
+  if (!existing) {
+    return fail(res, 'Review not found', 404);
+  }
+  if (!isProfileInManagerScope(req, existing.employee)) {
+    return fail(res, 'You can only delete reviews for employees in your team', 403);
+  }
   await prisma.performanceReview.delete({ where: { id: req.params.id } });
   return ok(res, { deleted: true });
 });

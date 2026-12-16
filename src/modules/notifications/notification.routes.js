@@ -31,6 +31,13 @@ router.post('/read-all', asyncHandler(async (req, res) => {
   return ok(res, { readAll: true });
 }));
 
+router.delete('/', asyncHandler(async (req, res) => {
+  await prisma.notification.deleteMany({
+    where: { userId: req.user.id },
+  });
+  return ok(res, { cleared: true });
+}));
+
 router.delete('/:id', asyncHandler(async (req, res) => {
   await prisma.notification.deleteMany({
     where: { id: req.params.id, OR: [{ userId: req.user.id }, { userId: null }] },

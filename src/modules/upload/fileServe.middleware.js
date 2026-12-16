@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { prisma } from '../../config/prisma.js';
+import { env } from '../../config/env.js';
 import { verifyToken } from '../../utils/jwt.js';
 import { extractCookieToken } from '../../utils/authCookie.js';
 import { resolveSafeLocalPath } from '../../utils/localStorage.js';
@@ -179,6 +180,9 @@ export async function serveProtectedUpload(req, res) {
   }
 
   const ext = path.extname(resolved.filePath).toLowerCase();
+  const allowedFrameAncestors = ["'self'", ...env.frontendOrigins].join(' ');
+  res.removeHeader('X-Frame-Options');
+  res.setHeader('Content-Security-Policy', `frame-ancestors ${allowedFrameAncestors}`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'private, max-age=3600');
   if (ATTACHMENT_ONLY_EXT.has(ext)) {

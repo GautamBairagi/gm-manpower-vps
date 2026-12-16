@@ -15,9 +15,27 @@ const MIME_TO_EXT = {
 const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.svg']);
 
 export function getUploadRoot() {
-  const root = path.resolve(process.cwd(), env.uploadDir);
+  const root = path.isAbsolute(env.uploadDir)
+    ? path.resolve(env.uploadDir)
+    : path.resolve(process.cwd(), env.uploadDir);
   if (!fs.existsSync(root)) {
     fs.mkdirSync(root, { recursive: true });
+  }
+  return root;
+}
+
+export function ensureStorageReady() {
+  const root = getUploadRoot();
+  const tmpDir = path.resolve(root, '_tmp');
+  if (!fs.existsSync(tmpDir)) {
+    fs.mkdirSync(tmpDir, { recursive: true });
+  }
+  fs.accessSync(root, fs.constants.R_OK | fs.constants.W_OK);
+
+  if (env.nodeEnv === 'production' && !path.isAbsolute(env.uploadDir)) {
+    console.warn(
+      `[Storage Warning] UPLOAD_DIR ("${env.uploadDir}") is relative in production. Set an absolute persistent directory outside the repository (e.g. UPLOAD_DIR="/var/www/gw-manpower-storage") so uploads persist across redeploys.`
+    );
   }
   return root;
 }
